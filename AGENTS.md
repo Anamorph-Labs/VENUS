@@ -397,6 +397,19 @@ the story needs them, one or two a minute, not as decoration.
 - **Light-trail cuts**: `"transition": "trail"` (whole video or one scene): a
   streak of light flies across and the new shot follows it, in the video's
   accent colour (`"trail_colour"` to choose another).
+- **Panels pinned onto a surface** (clip or image scene): `"pin": {"file":
+  "search.png", "x": 0.5, "y": 0.55, "w": 0.8, "tilt": 38, "turn": -3, "at":
+  0.4}` lays a screen, card or keyboard (a picture or a clip, or an `icon:`
+  drawing) onto the table or wall in the shot, in perspective, lit by the light
+  and shade already falling there, so it looks printed on it. `tilt` is how far
+  it leans back (0 faces the camera, 30 to 50 for a table seen at a slant),
+  `turn` turns it on the surface; or give `"corners"` (four [x, y], 0 to 1:
+  top-left, top-right, bottom-right, bottom-left) to place it exactly on what you
+  see. A list pins several (a page above, a keyboard below). `glass` (0 to 1)
+  lets the surface show through, `lit` how much its light falls on the panel,
+  `appear` glow, fade or none, `out` when it leaves, `from` where a clip starts.
+  Look at the shot before placing it. The camera must be still: a pinned panel
+  does not follow a moving shot.
 - **Music muffled, then opening up**: `"music_open": 6.2` (or `{"at": 6.2,
   "over": 0.8, "from": 0}`): the music sounds far away, as if through a wall,
   and opens out fully at that moment. Put the moment on the turn or the reveal.

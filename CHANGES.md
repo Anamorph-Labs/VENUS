@@ -4,6 +4,8 @@ Each release, newest first, in plain words. `alvenus update --check` reads this 
 so keep the heading shape: `## VERSION (DATE)` and one `-` line per change.
 
 ## Coming in the next release
+- Pin a screen, card or keyboard onto a table or wall in your shot: laid in perspective and lit by the light already there, so it looks printed on it (`"pin"`).
+- A page of cards without its own words no longer shows a stray word.
 - Pages look like a designed film: photos tilted like prints (sepia when you ask), screens kept sharp, a second window with a hand-drawn arrow, a small label on the card, a doodle by the note, a huge italic "x2", and words on cards joined by a "+".
 - Pages move like a designed film: words land as the voice says them, pages meet with a clean move instead of a dissolve, and a gentle camera looks at what is circled or stamped.
 - Titles over footage take the page's serif in a video of pages, and shrink into the next page's card.

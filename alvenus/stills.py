@@ -40,6 +40,9 @@ def settled(sc: dict, t0: float, t1: float) -> float:
     if isinstance(sc.get("page"), dict):
         pt = sc.get("_page_times") or []
         last = max(last, (float(pt[-1]) + 0.3 + 0.75) if pt else 1.6)  # the last word down, and its note under it
+    for p in (sc.get("pin") if isinstance(sc.get("pin"), list) else [sc.get("pin")] if isinstance(sc.get("pin"), dict) else []):
+        if isinstance(p, dict):
+            last = max(last, float(p.get("at", 0.3)) + 0.7)  # the panel is down and lit
     if isinstance(sc.get("card"), dict) and sc["card"].get("from_full"):
         last = max(last, 1.6)
     at = max(L * 0.8, last)

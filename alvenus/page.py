@@ -409,7 +409,7 @@ def page_scene(sc: dict, d: float, w: int, h: int, fps: float, out: Path) -> Non
         accent = DEEP_BLUE
     back = np.full((h, w, 3), PAGE, np.uint8)
     back = (back.astype(np.float32) + np.random.default_rng(3).normal(0, 1.0, (h, w, 1))).clip(0, 255).astype(np.uint8)
-    text = str(spec.get("text") if (cards or "text" in spec) else sc.get("text") or "")
+    text = str((spec.get("text") if (cards or "text" in spec) else sc.get("text")) or "")
     src = None
     first = None
     if has_pic or full:

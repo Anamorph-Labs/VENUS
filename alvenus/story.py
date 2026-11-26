@@ -125,6 +125,19 @@ def load(path: Path, data: dict | None = None) -> dict:
                 if not Path(al["file"]).exists():
                     problems.append(f"scene {i + 1}: {al['file']} not found")
             pg["also"] = al
+        if sc.get("pin"):  # panels laid onto a surface in the shot
+            pins = sc["pin"] if isinstance(sc["pin"], list) else [sc["pin"]]
+            pins = [p if isinstance(p, dict) else {"file": p} for p in pins]
+            for p in pins:
+                if p.get("file"):
+                    if pictures.is_picture(p["file"]):
+                        p["file"] = drawn(p["file"], i, "pin.file")
+                    f = p["file"]
+                    if f:
+                        p["file"] = str((base / f).resolve()) if not Path(f).is_absolute() else f
+                        if not Path(p["file"]).exists():
+                            problems.append(f"scene {i + 1}: {p['file']} not found")
+            sc["pin"] = pins
         if kind in ("clip", "image", "archive") and not sc.get("file") and not sc.get("_job"):  # (a laid-out beat not written yet waits)
             problems.append(f"scene {i + 1}: a {kind} scene needs \"file\"")
         if kind == "map" and not (sc.get("image") and sc.get("pins")):
@@ -136,9 +149,10 @@ def load(path: Path, data: dict | None = None) -> dict:
         from . import motion
 
         problems += motion.problems(sc, i, base)
-        from . import page as page_
+        from . import page as page_, pinned
 
         problems += page_.problems(sc, i)
+        problems += pinned.problems(sc, i)
         if kind == "split" and not (sc.get("left", {}).get("file") and sc.get("right", {}).get("file")):
             problems.append(f"scene {i + 1}: a split scene needs left.file and right.file")
         if kind in ("slam", "date", "scramble") and not str(sc.get("text") or "").strip() and not sc.get("_job"):
@@ -324,7 +338,10 @@ def _scene_video(sc: dict, d: float, w: int, h: int, fps: float, out: Path, k: i
 
         add_frame(out, sc["frame"], d, w, h, fps, sc.get("_k", k))
     from .page import is_page
+    from .pinned import apply as pin_apply, has_pin
 
+    if has_pin(sc) and not is_page(sc):  # screens, cards or keys laid onto a table or wall in the shot
+        pin_apply(out, sc, d, w, h, fps)
     if motion.has_overlay(sc) and not is_page(sc):  # stamps, strikes and hand-drawn notes, drawn over the scene's picture
         motion.overlay(out, sc, d, w, h, fps)  # (a page draws its own, so they move with its camera)
     from .paper import ff_tools, tools_on
@@ -461,6 +478,14 @@ def _scene_key(sc: dict, d: float, w: int, h: int, fps: float) -> str:
         keep["_motion_v"] = motion.VERSION
     if isinstance(sc.get("page"), dict):  # a page draws the scene's words into its picture
         keep["_page_text"] = sc.get("text")
+    if sc.get("pin"):
+        from .pinned import VERSION as pin_v
+
+        keep["_pin_v"] = pin_v
+    for p in sc.get("pin") or [] if isinstance(sc.get("pin"), list) else []:  # the pinned panels' files as they are now
+        f = p.get("file") if isinstance(p, dict) else None
+        if f and Path(f).exists():
+            stamps.append((f, Path(f).stat().st_size, Path(f).stat().st_mtime_ns))
     for f, *_ in sc.get("_pile") or []:  # the prints already on the page
         if Path(f).exists():
             stamps.append((f, Path(f).stat().st_size, Path(f).stat().st_mtime_ns))
