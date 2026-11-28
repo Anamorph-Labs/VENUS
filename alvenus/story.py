@@ -426,9 +426,15 @@ def _plain_scene(sc: dict, d: float, w: int, h: int, fps: float, out: Path) -> N
         dark = float(sc.get("darken", 0.22 if dim else 0.0))
         tail = f",eq=brightness=-{dark:.2f}:saturation=0.75,boxblur=6:1" if dim else (f",eq=brightness=-{dark:.2f}" if dark else "")
         push = float(sc.get("push", 0.0 if sc.get("screen") else 0.06 if kind == "image" else 0.04 if kind == "clip" else 0.03))
+        if sc.get("_move"):  # its share of the one camera that carries across the cuts (flow.py)
+            from .flow import ffmpeg_move
+
+            cam = ffmpeg_move(d, fps, sc["_move"])
+        else:
+            cam = _push(d, fps, push)
         inp = (["-loop", "1"] if _still(media) else ["-ss", f"{float(sc.get('from', 0)):.3f}"]) + ["-t", f"{d + 0.2:.3f}", "-i", media]
         hold = f",tpad=stop_mode=clone:stop_duration={d:.3f}" if not _still(media) else ""  # a clip that runs out holds its last frame
-        run(base + inp + ["-vf", f"fps={fps:g},{_cover(w, h)}{_push(d, fps, push)}{tail}{hold},format=yuv420p"] + enc)
+        run(base + inp + ["-vf", f"fps={fps:g},{_cover(w, h)}{cam}{tail}{hold},format=yuv420p"] + enc)
         return
     # No footage: a living background made here (see backgrounds.py).
     from .backgrounds import source
@@ -589,6 +595,11 @@ def build(sb: dict, out: Path, size: str, fps: float = 30.0) -> list[str]:
     for sc, L in zip(scenes, lengths):
         sc["_len"] = L  # the scene's own length (its video runs on under the next transition)
     total = sum(lengths)
+    from .flow import plan as flow_plan
+
+    for i, sc in enumerate(scenes):  # a scene's video runs on under the next transition
+        sc["_seg"] = lengths[i] + (td if i < len(scenes) - 1 else 0.0)
+    page_notes += flow_plan(scenes, sb, w, h)  # one camera carried across the cuts, not a slideshow
     page_notes += _page_words(sb, scenes, starts, lengths)
     tmp = Path(tempfile.mkdtemp(prefix="alvenus-s-", dir=out.parent))
     notes: list[str] = list(page_notes)

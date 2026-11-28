@@ -4,6 +4,7 @@ Each release, newest first, in plain words. `alvenus update --check` reads this 
 so keep the heading shape: `## VERSION (DATE)` and one `-` line per change.
 
 ## Coming in the next release
+- Story films flow instead of reading as a slideshow: one camera carries across the cuts at the same speed and direction, each next shot framed where the eye already is, and the story check warns when a story is mostly stills or jumps between people with nothing linking them.
 - Pin a screen, card or keyboard onto a table or wall in your shot: laid in perspective and lit by the light already there, so it looks printed on it (`"pin"`).
 - A page of cards without its own words no longer shows a stray word.
 - Pages look like a designed film: photos tilted like prints (sepia when you ask), screens kept sharp, a second window with a hand-drawn arrow, a small label on the card, a doodle by the note, a huge italic "x2", and words on cards joined by a "+".

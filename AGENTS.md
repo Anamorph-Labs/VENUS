@@ -787,6 +787,24 @@ weak (`off-brand`). The same shot used again within 8 seconds is weak
 callback `"repeat_ok": true`. After the render, the self-review also compares the
 shots themselves and flags two that look the same close together.
 
+**A film, not a slideshow.** A story told in pictures needs a thread the
+viewer can follow and shots that carry into each other. The check flags a
+story that is mostly stills (`slideshow`: use moving footage for most shots,
+stills as accents) and a cut to other people with nothing linking them
+(`no-thread`). Several people are fine when something links them: the same
+moment, an object passed along, a matched movement or framing, or one main
+person with others around them. Tag each picture's people and things with
+`"cast"` and say how a shot links to the one before with `"link"` ("the same
+moment", "the watch passes to her"). In a story or travel video, Venus keeps
+one camera going through each run of picture scenes (`"flow"`, on by default
+there; `"flow": false` to turn it off, or for any video `"flow": true`): the
+push and drift carry on across every cut at the same speed and direction, and
+each next shot is framed so its subject sits where the eye already was. A
+scene's `"move"` ("in", "out", "left", "right", "up", "down", "still") turns
+the camera from there; a scene's own `"push"` keeps its own move; `"look_at"`
+([x, y]) names the subject when Venus measures it wrong. Plan the story
+first: one camera cannot join pictures that share nothing.
+
 **Does each picture show what is said over it?** `alvenus fit sb.json` measures
 how well every scene's picture matches its words (the same local model as the
 footage search) and points out the weakest matches. Once the model is on the

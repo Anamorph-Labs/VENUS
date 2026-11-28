@@ -451,6 +451,30 @@ def craft(sb: dict, scenes: list[dict], add) -> None:
         add("cast-untagged", "note", 0, "the story follows people, but no scene says who is in its picture",
             "add \"cast\": [\"name\"] to each picture scene, then run alvenus cast to check each one looks the same throughout")
 
+    # a film, not a slideshow: pictures that move and carry into each other, and a thread to follow
+    from .flow import slideshow, unlinked
+
+    n_pic, n_still = slideshow(scenes)
+    if n_pic >= 5 and n_still / n_pic >= 0.6:
+        story_like = kind in ("story", "narrative", "travel", "trailer")
+        add("slideshow", "weak" if story_like and n_still / n_pic >= 0.7 else "note", 0,
+            f"{n_still} of {n_pic} pictures are stills: it will read as a slideshow, not a film",
+            "use moving footage for most shots and stills as accents; keep one camera going across the cuts "
+            "(\"flow\": true) or bring stills alive (\"alive\")")
+    gaps = unlinked(scenes)
+    tagged = sum(1 for sc in scenes if sc.get("type") in ("clip", "image") and sc.get("cast"))
+    distinct = {sc.get("file") for sc in scenes if sc.get("type") in ("clip", "image") and sc.get("file")}
+    if kind in ("story", "narrative") and len(distinct) >= 5 and not tagged:
+        add("no-thread", "note", 0, f"{len(distinct)} different pictures and nothing says who or what the viewer follows through them",
+            "tag each picture's people and things (\"cast\") and how a shot links to the one before (\"link\"), so Venus can check the thread")
+    if gaps and tagged >= 3:
+        many = len(gaps) >= max(2, (tagged - 1) / 2)
+        add("no-thread", "weak" if many and kind in ("story", "narrative") else "note", gaps[0],
+            f"the picture jumps to other people with nothing linking them at scene{'s' if len(gaps) > 1 else ''} "
+            f"{', '.join(map(str, gaps))}: the viewer has no one and nothing to follow",
+            "keep one thread across the cut: the same person, the same moment, an object passed along, or a matched "
+            "movement or framing; say which with \"link\" on the scene (several people are fine when something links them)")
+
     # the same shot used twice close together reads as a mistake, not a callback
     t, at = 0.0, []
     for sc in scenes:
