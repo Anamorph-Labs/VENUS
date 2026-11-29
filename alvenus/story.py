@@ -186,6 +186,9 @@ def load(path: Path, data: dict | None = None) -> dict:
             problems.append(f"scene {i + 1}: credit is \"Role|Name\", e.g. \"Written by|Asha Rao\"")
     if sb.get("credits") is not None and not (isinstance(sb["credits"], list) and all(isinstance(c, (list, tuple)) and len(c) == 2 for c in sb["credits"])):
         problems.append("credits is a list of [role, name] pairs, one per scene from the start")
+    aw = sb.get("accent_words")
+    if aw is not None and not (aw in ("ivory-italic", "ivory", "italic") or re.fullmatch(r"#[0-9A-Fa-f]{6}", str(aw))):
+        problems.append("accent_words: ivory-italic, ivory, italic or a #RRGGBB colour")
     if sb.get("quote_style") not in (None, "card", "verse"):
         problems.append("quote_style: choose card or verse")
     if not sb.get("scenes"):
@@ -867,6 +870,7 @@ def build(sb: dict, out: Path, size: str, fps: float = 30.0) -> list[str]:
                        if any(n := tuple(_share(sc.get(k)) for k in ("caption_small_x", "caption_small_y", "caption_big_x", "caption_big_y",
                                                                   "caption_above_x", "caption_above_y", "caption_below_x", "caption_below_y")))}
     style_.BRANDED = bool(sb.get("_branded"))
+    style_.WORD_ACCENT = sb.get("accent_words") or None
     style_.WORD_LOOK = [(*spans[i], lk) for i, sc in enumerate(scenes)  # (the designed looks lay it on in scene_events)
                         if (lk := style_.word_look(sc)) and not (design and sc["type"] in ("title", "text", "clip", "image"))]
     from . import brand
@@ -893,6 +897,7 @@ def build(sb: dict, out: Path, size: str, fps: float = 30.0) -> list[str]:
         style_.CAPTION_MODE = "pop"
         style_.CARD_WORDS = (2, 6)
         style_.BRANDED = False
+        style_.WORD_ACCENT = None
         style_.WORD_LOOK = []
         stackcaps.BIG_FIRST = set()
         stackcaps.SIDE, stackcaps.NUDGE = {}, {}

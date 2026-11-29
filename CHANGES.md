@@ -4,6 +4,8 @@ Each release, newest first, in plain words. `alvenus update --check` reads this 
 so keep the heading shape: `## VERSION (DATE)` and one `-` line per change.
 
 ## Coming in the next release
+- Accent words can be drawn in ivory serif italic (`"accent_words"`), so they read on dark footage while tags and blocks keep the brand colour.
+- `"brand": true` now uses your saved kit (it was quietly ignored), so a style pack's own accent no longer replaces yours.
 - Pages have soft sounds: air as a card slides in, a light pop as the words land, a pencil tick as a note draws, a soft thud under a big word.
 - Music under a long stretch of talking stays at one low, steady level: it no longer jumps up between lines, and it never fades out completely.
 - A photo on a screen, card or pinned panel can grow into the next shot: the camera pushes into it and the cut is invisible (`"grow"`, only on scenes that ask for it).

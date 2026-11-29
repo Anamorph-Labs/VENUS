@@ -267,6 +267,7 @@ FONT_FILES = {"Inter ExtraBold": "Inter-ExtraBold.otf", "Inter SemiBold": "Inter
               "Inter Display ExtraBold": "InterDisplay-ExtraBold.otf", "Inter Display": "InterDisplay-Bold.otf"}
 FONT_MAP: dict[str, str] = {}
 KIT_FILES: dict[str, Path] = {}
+WORD_ACCENT: str | None = None  # "ivory-italic" or a #RRGGBB: accent WORDS drawn this way, shapes keep the accent
 BRANDED = False  # a brand kit is in use: accents come from it, not from a look's own colours
 PLACE = None  # a placement.Planner while a cut is being finished: where each caption card goes
 GOLD = "&H004AB0E8&"  # warm gold (#E8B04A) for the keyword look
@@ -610,7 +611,63 @@ def write_ass(path: Path, w: int, h: int, accent: str, words=None, title: str | 
         rows += title_events(title, w, h, accent, 0.1, min(3.0, max(1.5, cut_len - 0.5)), centre=False, kind=title_style)
     if end_card:
         rows += title_events(end_card, w, h, accent, cut_len + 0.15, cut_len + card_len, centre=True, kind=title_style)
+    if WORD_ACCENT:
+        rows = word_accent(rows, accent, WORD_ACCENT)
     path.write_text(_fonts_mapped("\n".join(rows) + "\n"), encoding="utf-8")
+
+
+WORD_LOOKS = ("ivory-italic", "ivory", "italic")
+
+
+def word_accent(rows: list[str], accent: str, how: str) -> list[str]:
+    """Words in the accent colour drawn another way, while tags, bars and blocks
+    (shapes) keep the accent: "ivory-italic" (ivory serif italic: reads on dark
+    footage when the accent is a dark colour), "ivory", "italic" (the accent
+    colour in serif italic), or any #RRGGBB."""
+    if not accent or not re.fullmatch(r"#?[0-9A-Fa-f]{6}", accent):
+        return rows
+    acc = ass_colour(accent)[-6:].upper()
+    ivory = ass_colour("#F4F1EA")[-6:]
+    col = acc if how == "italic" else ivory if how in ("ivory-italic", "ivory") else (
+        ass_colour(how)[-6:].upper() if re.fullmatch(r"#?[0-9A-Fa-f]{6}", how) else acc)
+    italic = how in ("ivory-italic", "italic")
+    fonts = {}
+    for r in rows:
+        if r.startswith("Style:"):
+            f = r[6:].split(",")
+            fonts[f[0].strip()] = f[1].strip()
+    tag = re.compile(r"\\1?c&H(?:[0-9A-Fa-f]{2})?([0-9A-Fa-f]{6})&?")
+    out = []
+    for r in rows:
+        if not r.startswith("Dialogue:") or "\\p1" in r or acc not in r.upper():
+            out.append(r)
+            continue
+        head, _, text = r.partition(",")
+        parts = r.split(",", 9)
+        base = fonts.get(parts[3].strip(), "Inter ExtraBold")
+        state = {"in": False, "base": base}
+        # the spoken word lighting up in a caption only changes colour: another face would shift the whole row
+        it = italic and parts[3].strip() not in ("Cap", "CapBox")
+
+        def block(m):
+            b = m.group(1)
+            for fn in re.findall(r"\\fn([^\\}]+)", b):
+                if not state["in"]:
+                    state["base"] = fn
+            cols = tag.findall(b)
+            if not cols:
+                return "{" + b + "}"
+            last_acc = cols[-1].upper() == acc
+            b = tag.sub(lambda t: t.group(0).replace(t.group(1), col) if t.group(1).upper() == acc else t.group(0), b)
+            if last_acc and it and not state["in"]:
+                b += "\\fnInstrument Serif\\i1"
+            elif not last_acc and state["in"] and it:
+                b += f"\\fn{state['base']}\\i0"
+            state["in"] = last_acc
+            return "{" + b + "}"
+
+        out.append(parts[0] + "," + ",".join(parts[1:9]) + "," + re.sub(r"\{([^}]*)\}", block, parts[9]))
+    return out
 
 
 def _fonts_mapped(text: str) -> str:

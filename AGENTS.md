@@ -32,6 +32,11 @@ then don't ask again. Suggest a change only when the kit would hurt the video
 (the check says "brand-contrast"). Save a new kit with
 `alvenus brand set --colour NAME=#RRGGBB ... --background NAME --text NAME --accent NAME`.
 A colour they approve for one video goes in the storyboard's `"brand_exceptions"`.
+`"brand": true` uses their saved kit. When the accent is dark and the words sit
+on dark footage, `"accent_words": "ivory-italic"` (storyboard or kit; also
+`"ivory"`, `"italic"` or a `#RRGGBB`) draws the accent words in ivory serif
+italic while tags, bars and blocks keep the accent. A caption's spoken word
+only changes colour, so the row never shifts.
 Their **fonts** go in the kit too (`"fonts": {"heading": "fonts/Their-Heading.ttf",
 "body": "fonts/Their-Body.ttf"}`, or `alvenus brand set ... --heading-font FILE
 --body-font FILE`): every title, caption, label and chart then uses them. A font

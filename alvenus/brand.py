@@ -48,6 +48,8 @@ def load(ref=None, base: Path | None = None) -> dict | None:
     ref=False means this video was asked to go without the kit."""
     if ref is False:
         return None
+    if ref is True:  # "brand": true means "use my kit": the saved one
+        ref = None
     kit = ref
     if isinstance(ref, (str, Path)):
         p = Path(ref)
@@ -171,6 +173,8 @@ def apply(sb: dict, kit: dict | None, base: Path | None = None) -> None:
     if not sb.get("accent") and (a := role(kit, "accent")):
         sb["accent"] = a
     sb["_branded"] = True
+    if kit.get("accent_words") and not sb.get("accent_words"):  # how accent words are drawn (e.g. ivory serif italic)
+        sb["accent_words"] = kit["accent_words"]
     if isinstance(kit.get("fonts"), dict) and not sb.get("fonts"):
         sb["fonts"] = {k: _abs(v, base) for k, v in kit["fonts"].items() if v}
 

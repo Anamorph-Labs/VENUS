@@ -62,3 +62,35 @@ class BrandTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AccentWordsTests(unittest.TestCase):
+    def test_brand_true_uses_the_saved_kit(self):
+        import json
+        from unittest import mock
+
+        d = Path(tempfile.mkdtemp())
+        (d / "brand.json").write_text(json.dumps({**KIT, "accent_words": "ivory-italic"}))
+        with mock.patch.object(brand, "home_kit", return_value=d / "brand.json"):
+            kit = brand.load(True)
+            self.assertIsNotNone(kit)
+            sb = {"brand": True, "style": "archive-doc"}
+            brand.apply(sb, kit)
+        self.assertEqual(sb["accent"], "#1F3A93")  # the kit's accent, before any preset can fill it
+        self.assertEqual(sb["accent_words"], "ivory-italic")
+        from alvenus.presets import pack
+        self.assertEqual({**pack("archive-doc", "accent"), **sb}["accent"], "#1F3A93")
+
+    def test_accent_words_change_only_words_not_shapes(self):
+        from alvenus import style
+
+        rows = ["Style: Big,Inter ExtraBold,40,&H00FFFFFF,x",
+                "Dialogue: 0,0:00:00.00,0:00:01.00,Big,,0,0,0,,{\\1c&HFFFFFF&}It {\\1c&H784A2B&}knocks{\\1c&HFFFFFF&} twice",
+                "Dialogue: 0,0:00:00.00,0:00:01.00,Big,,0,0,0,,{\\p1\\1c&H784A2B&}m 0 0 l 10 0"]
+        out = style.word_accent(rows, "#2B4A78", "ivory-italic")
+        self.assertIn("\\fnInstrument Serif\\i1}knocks", out[1])
+        self.assertIn("\\fnInter ExtraBold\\i0} twice", out[1])
+        self.assertNotIn("784A2B", out[1])
+        self.assertEqual(out[2], rows[2])  # a tag or block keeps the deep blue
+        cap = [r.replace(",Big,", ",Cap,") for r in rows]
+        self.assertNotIn("Instrument", style.word_accent(cap, "#2B4A78", "ivory-italic")[1])  # a spoken word only recolours
