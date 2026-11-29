@@ -4,6 +4,7 @@ screen captures match the video's look; stills of changed scenes before any
 render; a boost uses only the sound already there; short caption cards stay
 until their last word has landed."""
 
+import sys
 import json
 import subprocess
 import tempfile
@@ -125,11 +126,11 @@ class StillsBeforeRender(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "sb.json"
             p.write_text(json.dumps({"aspect": "16:9", "scenes": [{"type": "text", "text": "One", "seconds": 2}]}))
-            r = subprocess.run(["python", "-m", "alvenus", "approve", str(p), "--by", "test", "--anyway", "a test"],
+            r = subprocess.run([sys.executable, "-m", "alvenus", "approve", str(p), "--by", "test", "--anyway", "a test"],
                                capture_output=True, text=True)
             self.assertNotEqual(r.returncode, 0)
             self.assertIn("stills", r.stdout + r.stderr)
-            r = subprocess.run(["python", "-m", "alvenus", "approve", str(p), "--by", "test", "--anyway", "a test", "--no-stills", "a test"],
+            r = subprocess.run([sys.executable, "-m", "alvenus", "approve", str(p), "--by", "test", "--anyway", "a test", "--no-stills", "a test"],
                                capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)
 
