@@ -6,7 +6,9 @@ the final mix is written, and fixed there:
 
 fit_under_voice  for every spoken phrase, how far the voice sits over the
                  music; where it is less than `gap` dB, the music goes further
-                 down for that stretch (still easing only in the gaps).
+                 down for that stretch (still easing only in the gaps). A
+                 long stretch of voice goes down as one level, never pumping
+                 between lines, and the music stays audible under it.
 tidy             fewer, varied effects: never two within half a second (the
                  stronger one stays), never more than two small ones (pops,
                  ticks, snaps) in two seconds.
@@ -40,9 +42,26 @@ def phrase_gaps(voice: np.ndarray, music: np.ndarray, phrases, sr: int = listen.
     return out
 
 
-def fit_under_voice(voice: np.ndarray, music: np.ndarray, keys, phrases, gap: float = GAP_DB, floor_db: float = -36.0):
+def _held(keys) -> list[tuple[int, int]]:
+    """Index ranges of keys that hold the music down together (one stretch of voice)."""
+    runs, start = [], None
+    for i, k in enumerate(keys + [[0.0, 0.0]]):
+        if k[1] < -0.5 and start is None:
+            start = i
+        elif k[1] >= -0.5 and start is not None:
+            runs.append((start, i - 1))
+            start = None
+    return runs
+
+
+def fit_under_voice(voice: np.ndarray, music: np.ndarray, keys, phrases, gap: float = GAP_DB, floor_db: float = -30.0):
     """Lower the music further wherever a phrase has less than `gap` dB of room.
-    `music` is the music before the gain keys. Returns (keys, gaps after)."""
+    `music` is the music before the gain keys. Returns (keys, gaps after).
+
+    A stretch of voice that holds the music down goes down as one: the whole
+    stretch moves to the depth its hardest phrase needs, so the music never
+    rises and falls between the lines inside it. It never goes below
+    `floor_db`, so the music stays there, quietly, under a long talk."""
     sr = listen.SR
     keys = [list(k) for k in keys]
     for _ in range(3):
@@ -51,13 +70,22 @@ def fit_under_voice(voice: np.ndarray, music: np.ndarray, keys, phrases, gap: fl
         short = [(a, b, gap - d) for a, b, d in gaps if d < gap - 0.3]
         if not short:
             return [tuple(k) for k in keys], gaps
+        runs, deepen, fresh = _held(keys), {}, []
         for a, b, need in short:
-            for k in keys:  # deepen every key that holds the music down over this phrase
-                if k[1] < -0.5 and a - 1.0 <= k[0] <= b + 1.0:
-                    k[1] = max(floor_db, k[1] - need - 0.5)
-            if not any(k[1] < -0.5 and a - 1.0 <= k[0] <= b + 1.0 for k in keys):  # no dip here yet: add one
-                keys += [[max(0.0, a - 0.62), 0.0], [max(0.0, a - 0.12), -need - 1.0], [b + 0.2, -need - 1.0], [b + 0.7, 0.0]]
-                keys.sort(key=lambda k: k[0])
+            m = (a + b) / 2
+            run = next((r for r in runs if keys[r[0]][0] <= m <= keys[r[1]][0]), None)
+            if run is not None:
+                deepen[run] = max(deepen.get(run, 0.0), need)
+            else:
+                fresh.append((a, b, need))
+        for (i, j), need in deepen.items():
+            target = max(floor_db, min(keys[n][1] for n in range(i, j + 1)) - need - 0.5)
+            for n in range(i, j + 1):  # the whole stretch to one level: never up and down inside it
+                keys[n][1] = min(keys[n][1], target)
+        for a, b, need in fresh:  # no dip here yet: add one, easing only in the quiet around the phrase
+            d = max(floor_db, -need - 1.0)
+            keys += [[max(0.0, a - 0.62), 0.0], [max(0.0, a - 0.12), d], [b + 0.2, d], [b + 0.7, 0.0]]
+        keys.sort(key=lambda k: k[0])
     g = 10 ** (np.interp(np.arange(len(music)) / sr, [k[0] for k in keys], [k[1] for k in keys]) / 20)
     return [tuple(k) for k in keys], phrase_gaps(voice, music * g, phrases, sr)
 

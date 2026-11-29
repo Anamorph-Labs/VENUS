@@ -34,6 +34,19 @@ class MixTests(unittest.TestCase):
         self.assertTrue(all(g >= 9.7 for _, _, g in gaps), gaps)
         self.assertEqual(listen.moves_on_words(keys, phrases), [])  # still only moves between lines
 
+    def test_long_talk_keeps_the_music_at_one_low_level(self):
+        phrases = [(1.0 + i * 1.5, 2.2 + i * 1.5) for i in range(12)]  # a long talk with short breaths
+        voice = tone(phrases, 20.0, 0.2)
+        i, j = int(phrases[5][0] * SR), int(phrases[5][1] * SR)
+        voice[i:j] *= 0.25  # one quiet line in the middle
+        music = (0.2 * np.sin(2 * np.pi * 110 * np.arange(20 * SR) / SR)).astype(np.float32)
+        keys, gaps = mix.fit_under_voice(voice, music, listen.duck_keys(phrases, 20.0, 12.0), phrases, gap=10.0)
+        held = [round(listen.gain_at(keys, t), 2) for t in np.arange(phrases[0][0], phrases[-1][1], 0.1)]
+        self.assertEqual(len(set(held)), 1, keys)  # one level all through: no jumping up between lines
+        self.assertGreaterEqual(held[0], -30.0)  # still there, quietly
+        self.assertEqual(listen.moves_on_words(keys, phrases), [])
+        self.assertTrue(all(g >= 9.7 for _, _, g in gaps), gaps)
+
     def test_effects_never_stacked_and_not_too_many(self):
         ev = [(1.0, "pop"), (1.2, "hit"), (2.0, "pop"), (2.6, "pop"), (3.0, "pop"), (3.4, "tick")]
         kept, dropped = mix.tidy(ev)
