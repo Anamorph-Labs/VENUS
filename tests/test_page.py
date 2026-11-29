@@ -214,3 +214,43 @@ class PageSounds(unittest.TestCase):
         sc["page"]["sounds"] = False
         self.assertEqual(page.moments(sc, 10.0, 14.0), [])
         self.assertEqual(page.moments({"type": "image", "file": "x.jpg"}, 0, 3), [])
+
+
+class PageHandover(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.a, self.b = self.dir / "a.png", self.dir / "b.png"
+        Image.new("RGB", (160, 90), (200, 40, 40)).save(self.a)
+        Image.new("RGB", (160, 90), (40, 40, 200)).save(self.b)
+
+    def _two(self):
+        return [{"type": "image", "file": str(self.a), "page": {"text": "One."}, "_len": 1.5},
+                {"type": "image", "file": str(self.b), "page": {"text": "Two."}, "transition": "cut", "_len": 1.5}]
+
+    def test_card_glides_on_to_the_next_page(self):
+        scenes = self._two()
+        notes = page.handover(scenes, {})
+        self.assertTrue(scenes[0].get("_hand_off"))
+        self.assertEqual(scenes[1]["_card_from"]["file"], str(self.a))
+        self.assertIn("glides", " ".join(notes))
+        geo = page.card_geometry(scenes[0], W, H, FPS)
+        self.assertEqual(len(geo["box"]), 4)
+        out = self.dir / "b.mp4"
+        motion.picture(scenes[1], 1.5, W, H, FPS, out)
+        f = _frames(out, 1.5)
+        red = lambda fr: ((fr[..., 0].astype(int) - fr[..., 2]) > 80).sum()
+        self.assertGreater(red(f[0]), 20)  # it starts on the last page's picture, already in place
+        self.assertEqual(red(f[-1]), 0)  # and has turned into its own
+
+    def test_the_old_way_and_what_it_leaves_alone(self):
+        scenes = self._two()
+        self.assertEqual(page.handover(scenes, {"page_moves": "cut"}), [])
+        self.assertNotIn("_card_from", scenes[1])
+        scenes = self._two()
+        scenes[1]["page"]["cards"] = ["A", "B"]  # word cards, no picture card to glide into
+        page.handover(scenes, {})
+        self.assertNotIn("_card_from", scenes[1])
+        scenes = self._two()
+        scenes[1]["transition"] = "crossfade"
+        page.handover(scenes, {})
+        self.assertNotIn("_hand_off", scenes[0])

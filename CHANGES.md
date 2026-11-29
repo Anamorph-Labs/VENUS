@@ -10,6 +10,7 @@ so keep the heading shape: `## VERSION (DATE)` and one `-` line per change.
 - `alvenus stills --changed` draws only the scenes that changed, and approval waits until they have been seen.
 - `"sound_lift"` (`--sound-lift`) boosts the sound already there (level, low end, room, width) and never adds new sounds.
 - Short caption cards stay until their last word has landed and been read.
+- Two pages in a row hand over smoothly: the picture card glides into its new place as it turns into the next picture, and the camera carries on instead of starting over (`"page_moves": "cut"` keeps the old way).
 - Accent words can be drawn in ivory serif italic (`"accent_words"`), so they read on dark footage while tags and blocks keep the brand colour.
 - `"brand": true` now uses your saved kit (it was quietly ignored), so a style pack's own accent no longer replaces yours.
 - Pages have soft sounds: air as a card slides in, a light pop as the words land, a pencil tick as a note draws, a soft thud under a big word.

@@ -430,6 +430,111 @@ def _arrow(x0: float, y0: float, x1: float, y1: float, s: float, rng) -> list:
     return _wobble(pts, s * 0.03, rng, 2) + head
 
 
+def _box(sc: dict, first: np.ndarray, w: int, h: int, bottom: float) -> tuple[float, float, int, int]:
+    """Where a page's picture card sits: (centre x, centre y, width, height)."""
+    spec = sc["page"]
+    vertical = h > w
+    u = (w if vertical else h) / 1080
+    left = spec.get("side", "right") == "right" or vertical
+    if vertical:
+        cw = int(900 * u)
+        cx0 = 90 * u
+    else:
+        cw = int(1040 * u)
+        cx0 = 760 * u if left else w - 760 * u - cw
+    ar = first.shape[1] / first.shape[0]
+    from .media import video_size
+
+    try:
+        if str(sc["file"]).lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif")):
+            with Image.open(sc["file"]) as im:
+                ar = im.width / im.height
+        elif (vs := video_size(sc["file"])):
+            ar = vs[0] / vs[1]
+    except OSError:
+        pass
+    ch = int(min(cw / ar, (720 if not vertical else 1000) * u))
+    cw = int(min(cw, ch * ar)) // 2 * 2
+    ch = ch // 2 * 2
+    cy = (492 * u) if not vertical else (bottom + 120 * u + ch / 2)
+    if vertical:
+        cx = w / 2
+    elif left:  # the card's near edge stays where the words end
+        cx = 760 * u + cw / 2
+    else:
+        cx = w - 760 * u - cw / 2
+    return (cx, cy, cw, ch)
+
+
+GLIDE = 0.7  # seconds a handed-on card takes to settle into its new place
+TURN = 0.45  # seconds its picture takes to turn into the new one
+CARRY = 0.9  # seconds the camera takes to ease from the last page's framing into this one's
+
+
+def _cam(t: float, L: float, card, scr: bool, focus, w: int, h: int) -> tuple[float, float, float]:
+    """The page camera at time t: (zoom, centre x, centre y), before the page leaves."""
+    fx, fy = (card[0] / w, card[1] / h) if card else (0.5, 0.5)
+    z = 1.0 + (0.06 if (card and scr) else 0.025) * _ease(t / max(1.0, L))
+    for at, nx_, ny_ in focus:
+        p = _ease((t - at + 0.25) / 0.6)
+        if p > 0:
+            fx, fy = fx + (nx_ - fx) * p, fy + (ny_ - fy) * p
+            z = max(z, 1.0 + 0.08 * p)
+    return z, fx, fy
+
+
+def card_geometry(sc: dict, w: int, h: int, fps: float) -> dict | None:
+    """A page's picture card as it sits at the end of the scene: where, its tilt,
+    and its last picture (for the next page's card to grow out of)."""
+    spec = sc.get("page") if isinstance(sc.get("page"), dict) else None
+    if not spec or not sc.get("file") or is_full(sc) or spec.get("cards"):
+        return None
+    vertical = h > w
+    u = (w if vertical else h) / 1080
+    L = float(sc.get("_len") or 3.0)
+    try:
+        frames = frames_of(sc["file"], w, h, fps, float(sc.get("from", 0)), L)
+        first = next(frames)
+        last = first
+        for last in frames:
+            pass
+        frames.close()
+    except (OSError, StopIteration, RuntimeError):
+        return None
+    scr = sc.get("screen")
+    if scr is None:
+        scr = (sc.get("type") == "clip" and sc.get("_howto")) or screenish(first)
+    angle = float(spec["angle"]) if "angle" in spec else (0.0 if scr else (1.5 if (sc.get("_k", 0) or 0) % 2 == 0 else -1.5))
+    text = str((spec.get("text") if "text" in spec else sc.get("text")) or "")
+    left = spec.get("side", "right") == "right" or vertical
+    size = 86 * u * float(spec.get("size", 1.0))
+    wx = 120 * u if left else w - 120 * u - 600 * u
+    wy, ww = (300 * u, 640 * u) if not vertical else (200 * u, 900 * u)
+    bottom = _words_layer(sc, text, wx, wy, size, ww, INK, DEEP_BLUE)[1] if vertical else wy
+    return {"box": _box(sc, first, w, h, bottom), "angle": angle, "screen": bool(scr),
+            "toned": spec.get("tone") in ("print", "page"), "last": last}
+
+
+def handover(scenes: list[dict], sb: dict) -> list[str]:
+    """Two pages in a row, each with a picture card: the card does not leave and
+    come back; it glides from where it sat into its place on the next page while
+    its picture turns into the next one, and the camera carries on from where it
+    was. Storyboard "page_moves": "cut" keeps the old leave-and-land."""
+    if sb.get("page_moves") == "cut":
+        return []
+    notes = []
+    for k in range(len(scenes) - 1):
+        a, b = scenes[k], scenes[k + 1]
+        if not (is_page(a) and is_page(b)) or b.get("transition") != "cut" or a.get("_keep_card"):
+            continue
+        if is_full(a) or is_full(b) or not a.get("file") or not b.get("file") or a["page"].get("cards") or b["page"].get("cards"):
+            continue
+        a["_hand_off"] = True
+        b["_card_from"] = {key: a[key] for key in ("type", "file", "from", "page", "text", "screen", "_k", "_howto", "_len", "notes", "stamp", "strike") if key in a}
+        notes.append(f"scene {k + 2}: its card glides on from scene {k + 1}'s card (\"page_moves\": \"cut\" for the old way)")
+    return notes
+
+
 def page_scene(sc: dict, d: float, w: int, h: int, fps: float, out: Path) -> None:
     from .motion import _partial
 
@@ -511,34 +616,7 @@ def page_scene(sc: dict, d: float, w: int, h: int, fps: float, out: Path) -> Non
     # ---- the picture as a card
     card = None
     if has_pic:
-        if vertical:
-            cw = int(900 * u)
-            cx0 = 90 * u
-        else:
-            cw = int(1040 * u)
-            cx0 = 760 * u if left else w - 760 * u - cw
-        ar = first.shape[1] / first.shape[0]
-        from .media import video_size
-
-        try:
-            if str(sc["file"]).lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif")):
-                with Image.open(sc["file"]) as im:
-                    ar = im.width / im.height
-            elif (vs := video_size(sc["file"])):
-                ar = vs[0] / vs[1]
-        except OSError:
-            pass
-        ch = int(min(cw / ar, (720 if not vertical else 1000) * u))
-        cw = int(min(cw, ch * ar)) // 2 * 2
-        ch = ch // 2 * 2
-        cy = (492 * u) if not vertical else (bottom + 120 * u + ch / 2)
-        if vertical:
-            cx = w / 2
-        elif left:  # the card's near edge stays where the words end
-            cx = 760 * u + cw / 2
-        else:
-            cx = w - 760 * u - cw / 2
-        card = (cx, cy, cw, ch)
+        card = _box(sc, first, w, h, bottom)
         r = max(2, int(14 * u))
         away = 1 if left else -1
         # the full frames, for a card that grows to (or shrinks from) the whole frame
@@ -640,6 +718,12 @@ def page_scene(sc: dict, d: float, w: int, h: int, fps: float, out: Path) -> Non
     held: list = [None] * len(specs)
     focus = _focus(sc)
     exit_at = L - EXIT if sc.get("_exit") else None
+    prev = card_geometry(sc["_card_from"], w, h, fps) if (card and isinstance(sc.get("_card_from"), dict)) else None
+    cam0 = None
+    if prev is not None:
+        a = sc["_card_from"]
+        la = float(a.get("_len") or 3.0)
+        cam0 = _cam(la, la, prev["box"], prev["screen"], _focus(a), w, h)
     moving = sc.get("camera", True) is not False
     wr = Writer(out, w, h, fps)
     try:
@@ -664,10 +748,18 @@ def page_scene(sc: dict, d: float, w: int, h: int, fps: float, out: Path) -> Non
                     g = 1 - _ease(t / 0.75)
                 elif sc.get("_to_full") and exit_at is not None:
                     g = _ease((t - (L - 0.6)) / 0.6)
+                gq = _ease(t / GLIDE) if prev is not None else 1.0
+                if gq < 1:  # the card glides on from where the last page's card sat
+                    pcx, pcy, pcw, pch = prev["box"]
+                    cx, cy = pcx + (cx - pcx) * gq, pcy + (cy - pcy) * gq
+                    cw, ch = round(pcw + (cw - pcw) * gq), round(pch + (ch - pch) * gq)
                 tw_, th_ = round(cw + (w - cw) * g), round(ch + (h - ch) * g)
                 pic = _card_image(raw, tw_, th_, round(r * (1 - g)), toned)
-                rot = angle * (1 - g)
-                if sc.get("_card_stays") or g > 0:
+                if prev is not None and t < TURN:  # its picture turns into this page's picture
+                    was = _card_image(prev["last"], tw_, th_, round(r * (1 - g)), prev["toned"])
+                    pic = Image.blend(was.convert("RGBA"), pic.convert("RGBA"), _ease(t / TURN))
+                rot = angle * (1 - g) if prev is None else prev["angle"] + (angle - prev["angle"]) * gq
+                if sc.get("_card_stays") or g > 0 or prev is not None:
                     q, dx = 1.0, 0.0
                 else:  # the card slides in from its side, turning and growing a touch as it settles
                     q = _ease_out(t / 0.7)
@@ -676,15 +768,16 @@ def page_scene(sc: dict, d: float, w: int, h: int, fps: float, out: Path) -> Non
                     if q < 1:
                         pic = pic.resize((max(2, round(pic.width * (0.94 + 0.06 * q))), max(2, round(pic.height * (0.94 + 0.06 * q)))),
                                          Image.BICUBIC)
-                leaving = ex and not sc.get("_keep_card") and not sc.get("_to_full")
+                leaving = ex and not sc.get("_keep_card") and not sc.get("_to_full") and not sc.get("_hand_off")
                 if leaving:
                     dx += 140 * u * away * ex
                 if rot:
                     pic = pic.rotate(rot, resample=Image.BICUBIC, expand=True)
                 pic, pad = _shadowed(pic, max(2, int(40 * u * (1 - g))) or 1, int(30 * u * (1 - g)), 0.22 * (1 - g))
-                op = min(1.0, t / 0.25) if not (sc.get("_card_stays") or g > 0) else 1.0
+                op = min(1.0, t / 0.25) if not (sc.get("_card_stays") or g > 0 or prev is not None) else 1.0
                 if leaving:
                     op *= 1 - ex
+                gone = ex if (leaving or sc.get("_hand_off")) else 0  # its extras leave even when the card glides on
                 ccx, ccy = cx + (w / 2 - cx) * g, cy + (h / 2 - cy) * g
                 frame = _paste(frame, _fade(pic, op), (round(ccx + dx - pic.width / 2), round(ccy - pic.height / 2)))
                 if also is not None:
@@ -693,7 +786,7 @@ def page_scene(sc: dict, d: float, w: int, h: int, fps: float, out: Path) -> Non
                     if qa > 0:
                         ap = _card_image(araw, araw.shape[1], araw.shape[0], r, False)
                         ap, apad = _shadowed(ap, max(2, int(30 * u)), int(22 * u), 0.24)
-                        frame = _paste(frame, _fade(ap, min(1.0, qa * 1.5) * (1 - (ex if leaving else 0))),
+                        frame = _paste(frame, _fade(ap, min(1.0, qa * 1.5) * (1 - gone)),
                                        (round(acx - ap.width / 2 + dx), round(acy - ap.height / 2 + 50 * u * (1 - qa))))
                         if atext:
                             frame = _paste(frame, _fade(aimg_note, min(1.0, qa * 1.5) * (1 - ex)), (round(anx + slide), round(any_)))
@@ -709,7 +802,7 @@ def page_scene(sc: dict, d: float, w: int, h: int, fps: float, out: Path) -> Non
                         pim = pill if qp >= 0.999 else pill.resize((max(2, int(pill.width * (0.9 + 0.1 * qp))), max(2, int(pill.height * (0.9 + 0.1 * qp)))), Image.BICUBIC)
                         px_ = cx + cw / 2 - 40 * u - pim.width + dx
                         py_ = cy + ch / 2 - pim.height * 0.55
-                        frame = _paste(frame, _fade(pim, min(1.0, (t - t_pill) / 0.2) * (1 - (ex if leaving else 0))), (round(px_), round(py_)))
+                        frame = _paste(frame, _fade(pim, min(1.0, (t - t_pill) / 0.2) * (1 - gone)), (round(px_), round(py_)))
             for k, (img, (x, y)) in enumerate(card_imgs):  # words on white cards, one after another, joined by "+"
                 q = _ease_out((t - 0.15 - 0.35 * k) / 0.5)
                 if q > 0:
@@ -756,15 +849,13 @@ def page_scene(sc: dict, d: float, w: int, h: int, fps: float, out: Path) -> Non
             if moving and not full:
                 # a gentle camera: a slow drift toward the card (closer on a screen), then over to whatever is
                 # circled, pointed at or stamped as it appears; back out as the page leaves
-                fx, fy = (card[0] / w, card[1] / h) if card else (0.5, 0.5)
-                z = 1.0 + (0.06 if (card and scr) else 0.025) * _ease(t / max(1.0, L))
-                for at, nx_, ny_ in focus:
-                    p = _ease((t - at + 0.25) / 0.6)
-                    if p > 0:
-                        fx, fy = fx + (nx_ - fx) * p, fy + (ny_ - fy) * p
-                        z = max(z, 1.0 + 0.08 * p)
-                z = 1 + (z - 1) * (1 - ex)
-                fx, fy = 0.5 + (fx - 0.5) * (1 - ex), 0.5 + (fy - 0.5) * (1 - ex)
+                z, fx, fy = _cam(t, L, card, scr, focus, w, h)
+                if not sc.get("_hand_off"):  # back out as the page leaves (a card handed on keeps the camera going)
+                    z = 1 + (z - 1) * (1 - ex)
+                    fx, fy = 0.5 + (fx - 0.5) * (1 - ex), 0.5 + (fy - 0.5) * (1 - ex)
+                if cam0 is not None and t < CARRY:  # carry on from where the last page's camera was
+                    c = _ease(t / CARRY)
+                    z, fx, fy = cam0[0] + (z - cam0[0]) * c, cam0[1] + (fx - cam0[1]) * c, cam0[2] + (fy - cam0[2]) * c
                 frame = _camera(frame, z, fx, fy, keep)
             wr.put(frame)
     finally:

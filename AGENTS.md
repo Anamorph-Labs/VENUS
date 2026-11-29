@@ -443,7 +443,10 @@ them (the accent where it does, else ivory or ink); set `"colour"` to choose.
   after another without a voice), and every word stays at least 0.9 s before
   the scene ends. Two pages in a row never dissolve into each other: the
   words leave, then the next ones land; the same picture on the same side
-  stays put; a card slides in from its side. A gentle camera drifts toward
+  stays put; a new picture glides from where the last card sat into its own
+  place while it turns into the new one, and the camera carries on across the
+  change (storyboard `"page_moves": "cut"` for the old leave-and-land); a card
+  with nothing before it slides in from its side. A gentle camera drifts toward
   the card (closer on a screen recording) and over to whatever a note circles,
   points at or stamps, never losing the words. In a video with pages, a title
   over footage is set in the page's serif on the footage (`"page": {"full":

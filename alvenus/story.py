@@ -625,6 +625,9 @@ def build(sb: dict, out: Path, size: str, fps: float = 30.0) -> list[str]:
     starts = [sum(lengths[:i]) for i in range(len(lengths))]
     for sc, L in zip(scenes, lengths):
         sc["_len"] = L  # the scene's own length (its video runs on under the next transition)
+    from .page import handover as page_handover
+
+    page_notes += page_handover(scenes, sb)  # a card on two pages in a row glides on instead of leaving
     total = sum(lengths)
     from .flow import plan as flow_plan
 
