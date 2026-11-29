@@ -610,6 +610,12 @@ suits calm, long-form or documentary pieces.
   (`--voice-gap` / `"voice_gap"`, 0 = off). The notes say how close the closest
   line came. When the creator set the music level themselves and Venus had to go
   further down, tell them, and why.
+- **"Boost" or "uplift" means the sound already there.** When the creator asks
+  to lift the sound, change only what is in the mix: `"sound_lift": {"level": 2,
+  "low": 3, "space": 0.3, "width": 0.3}` (storyboard) or `--sound-lift on` /
+  `--sound-lift level=2,low=3` (cut): louder, more low end, a little room, a
+  wider stereo. Never add sounds, music or effects for a boost unless they ask
+  for them by name. The notes say what was lifted.
 - **Sound effects: fewer, varied, heard.** Venus never stacks two effects within
   half a second (the stronger one stays) and allows at most two small ones
   (pops, ticks, snaps) in two seconds. A sound used again is slightly retuned,
@@ -635,6 +641,9 @@ suits calm, long-form or documentary pieces.
   what it joins. In the `keyword` style there is one big word and at most one
   small row; the small row gets smaller before it would ever wrap. The creator
   can choose other limits (`--caption-words 3-5`, `"caption_words": "3-5"`).
+  A card always stays until its last word has landed and had about half a
+  second to be read. When the next words come sooner, they join the card (same
+  line, within the limit), or else they wait that moment and catch up.
 - **In time with the voice** (`make` with a `"voiceover"`). Each caption word
   appears when it is said, and cards break where the voice pauses. Venus listens
   to the voice under each scene and lays the words on its syllables (about a
@@ -671,6 +680,12 @@ rebuild or "improve" anything else. Venus keeps a copy of what was approved.
 (`approved-changed`), and `alvenus approve` lists them again. Put back any
 change the creator didn't ask for. If you think something else should change,
 ask first.
+
+**Stills before every render, re-renders too.** After any change, run
+`alvenus stills FILE --changed`: it draws only the scenes that changed since
+the last approval. Show the creator those stills and wait for their OK before
+`alvenus approve` (which refuses while changed scenes are unseen; `--no-stills
+"their words"` only when the creator says to go ahead without them).
 
 Every cut writes `cut.plan.json` beside it: the script, the takes, every setting,
 `picks` (your overrules), `chosen_now` (the take each line used), `broll`, music,
@@ -788,7 +803,9 @@ with one sheet, `sb.stills/stills.jpg`, and a short, small moving preview of
 each scene (`scene-01.gif` ...), because a still can look right while the
 motion is wrong (`--no-motion` for stills only). The working video is deleted
 and the storyboard need not be approved yet. Show the sheet and the previews
-with the board; the creator says yes to what they saw.
+with the board; the creator says yes to what they saw. After a change,
+`alvenus stills sb.json --changed` draws only the changed scenes; `approve`
+waits until every changed scene has been drawn as a still.
 
 It also reads the cut by the craft guide ([CRAFT.md](CRAFT.md)): an opening
 question the ending never answers, "3 reasons" with only 2 delivered, a cut that
@@ -954,6 +971,27 @@ then each step, and end on it working.
   your AI"), give it its own scene with `"alternative": "Another way"`. It gets
   a clear label in the corner, and the main path stays simple
   (`other-way-mixed`).
+- **Explain what you name.** A thing the viewer needs ("you need Homebrew") is
+  said with what it is and where to get it, on screen or in the voice
+  (`named-unexplained`).
+- **End each step on its result.** A step scene (`"beat": "step"`) shows that
+  it worked: `"result": "Downloaded"` puts a tick and the word on screen for
+  the last second, with a soft sound (`no-result`, `result-short`).
+- **An AI chat looks like a chat.** Use the creator's own recording of their
+  assistant. Without one, a `"chat"` scene (`"type": "chat", "chat": {"ask":
+  "...", "reply": "...", "app": "Your AI", "dark": false}`) draws a window with a
+  message box: the question is typed and sent, three dots pulse, the reply
+  appears word by word. It never imitates a real product (`chat-plain` flags a
+  plain card standing in for a chat).
+- **The real route, checked again just before the render.** Sites change.
+  Before each render, open every page the steps use the way the viewer would,
+  fix any step that changed, then set `"route_checked": "YYYY-MM-DD"`
+  (`route-unchecked` after 7 days).
+- **Screens in the video's look.** A dark site in a light video jumps out.
+  `alvenus check` measures each screen's brightness against the rest
+  (`screen-theme`); set the storyboard's `"theme"` ("light" or "dark") to say
+  which the video is, and ask the creator to switch the site, app or browser to
+  that mode and capture it again. It measures brightness; it does not read the screen.
 - **Screen recordings move.** In a how-to every clip is treated as a screen
   recording (`"screen": true` anywhere else, `"screen": false` to turn it off).
   The camera follows the activity: it pushes in on the cursor or the text

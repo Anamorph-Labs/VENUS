@@ -198,6 +198,7 @@ def _blank(form: str) -> dict:
         "clip": {"file": "", "from": 0, "caption": ""}, "image": {"file": "", "caption": ""},
         "split": {"left": {"file": "", "label": ""}, "right": {"file": "", "label": ""}},
         "slam": {"text": "", "small": ""}, "date": {"text": ""}, "scramble": {"text": "", "to": ""},
+        "chat": {"chat": {"ask": "", "reply": ""}},
     }.get(form, {})
 
 

@@ -133,3 +133,54 @@ def require(path: Path) -> str:
             f"  3. alvenus approve {path} --by NAME\n"
             f"  then make it again.")
     return why
+
+
+# ---------------------------------------------------------------- stills seen before the yes
+# Before any render, the creator sees a still of every scene that is new or
+# changed since they last said yes (`alvenus stills FILE --changed`). Drawing
+# the stills records which versions of the scenes were shown, in
+# FILE.seen.json; `alvenus approve` refuses while a changed scene has no
+# still of its current version.
+
+
+def seen_path(path: Path) -> Path:
+    path = Path(path)
+    stem = path.name[:-5] if path.name.endswith(".json") else path.name
+    return path.with_name(stem + ".seen.json")
+
+
+def _scene_prints(sb: dict) -> list[str]:
+    return [fingerprint(sc) for sc in _clean(sb).get("scenes") or []]
+
+
+def changed_scenes(path: Path) -> list[int]:
+    """Scene numbers (from 1) that are new or edited since the last approval (all of them before the first)."""
+    try:
+        old = json.loads(stamp_path(path).read_text(encoding="utf-8")).get("approved")
+    except (OSError, ValueError):
+        old = None
+    before = set(_scene_prints(old)) if isinstance(old, dict) else set()
+    return [i for i, fp in enumerate(_scene_prints(content(path)), 1) if fp not in before]
+
+
+def mark_seen(path: Path, numbers: list[int]) -> None:
+    """Record that stills of these scenes, as they are now, were drawn to show the creator."""
+    prints = _scene_prints(content(path))
+    sp = seen_path(path)
+    try:
+        rec = json.loads(sp.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        rec = {}
+    have = set(rec.get("scenes") or [])
+    have |= {prints[n - 1] for n in numbers if 0 < n <= len(prints)}
+    sp.write_text(json.dumps({"scenes": sorted(have), "at": time.strftime("%Y-%m-%d %H:%M")}, indent=1), encoding="utf-8")
+
+
+def unseen(path: Path) -> list[int]:
+    """Changed scenes with no still drawn of their current version."""
+    try:
+        have = set(json.loads(seen_path(path).read_text(encoding="utf-8")).get("scenes") or [])
+    except (OSError, ValueError):
+        have = set()
+    prints = _scene_prints(content(path))
+    return [n for n in changed_scenes(path) if prints[n - 1] not in have]

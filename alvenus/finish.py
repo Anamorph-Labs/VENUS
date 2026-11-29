@@ -50,6 +50,46 @@ def line_spans(clips: list[Clip]) -> dict[int, tuple[float, float]]:
     return spans
 
 
+def lift_chain(lift: dict | bool | None) -> tuple[str, str]:
+    """A boost made only of the sound already there: (ffmpeg filters to add, a plain note).
+
+    "Boost" or "uplift" never means new sounds. `"sound_lift"` takes `level`
+    (dB louder, before the limiter), `low` (dB more low end), `space` (0 to 1,
+    a little room) and `width` (0 to 1, a wider stereo). `true` is a gentle
+    all-round lift. Nothing is added to the mix: no new effect, no new music."""
+    if not lift:
+        return "", ""
+    if lift is True:
+        lift = {"level": 2, "low": 2.5, "space": 0.25, "width": 0.3}
+    if not isinstance(lift, dict):
+        return "", ""
+
+    def num(k, lo, hi):
+        try:
+            return max(lo, min(hi, float(lift.get(k) or 0)))
+        except (TypeError, ValueError):
+            return 0.0
+
+    level, low, space, width = num("level", -12, 9), num("low", -6, 8), num("space", 0, 1), num("width", 0, 1)
+    chain, said = [], []
+    if low:
+        chain.append(f"bass=g={low:.1f}:f=110:w=0.7")
+        said.append(f"low end {low:+.1f} dB")
+    if width:
+        chain.append(f"extrastereo=m={1 + width * 0.6:.2f}")
+        said.append(f"width {width:.2f}")
+    if space:
+        d = 0.18 + space * 0.22
+        chain.append(f"aecho=1.0:1.0:{round(38 + space * 30)}|{round(71 + space * 40)}:{d:.2f}|{d * 0.6:.2f}")
+        said.append(f"space {space:.2f}")
+    if level:
+        chain.append(f"volume={level:.1f}dB")
+        said.append(f"level {level:+.1f} dB")
+    if not chain:
+        return "", ""
+    return "," + ",".join(chain), "sound lifted (" + ", ".join(said) + ") from the sound already there; no new sounds added"
+
+
 def finish(
     base: Path, out: Path, size: str, fps: float, spans: dict[int, tuple[float, float]],
     cutaways: list[Cutaway] = (), music: Path | None = None, music_lufs: float = -22.0,
@@ -59,7 +99,7 @@ def finish(
     line_charts=(), quotes=(), progress: bool = False, scene_marks=(),
     maps=(), timelines=(), kinetic_lines=(), titles=(), split_labels=(), title_style: str = "track",
     more_events=(), camera=(), talk: dict | None = None, music_duck: float = 12.0, sfx_gain: float = 0.0, music_open=None, music_stop: float | None = None,
-    caption_places: dict | bool | None = None, voice_gap: float = 10.0,
+    caption_places: dict | bool | None = None, voice_gap: float = 10.0, sound_lift: dict | None = None,
 ) -> list[str]:
     """srt: classic one-line captions; words: timed words for animated captions;
     sfx: None for no sound effects, else [(time, kind)] for the cut's own
@@ -348,9 +388,14 @@ def finish(
         args += ["-i", str(out.with_suffix(".music.wav"))]
         parts.append(f"[{k}:a]aformat=sample_rates=48000:channel_layouts=stereo[mus]")
         ins.append("[mus]")
+    lift, lift_note = lift_chain(sound_lift)
+    if lift_note:
+        notes.append(lift_note)
     if ins:
         parts += [f"[{a}]aformat=sample_rates=48000:channel_layouts=stereo,apad=whole_dur={total + 0.5:.3f}[vst]",
-                  f"[vst]{''.join(ins)}amix=inputs={1 + len(ins)}:normalize=0:duration=first,alimiter=limit=0.89:level=false[ao]"]
+                  f"[vst]{''.join(ins)}amix=inputs={1 + len(ins)}:normalize=0:duration=first{lift},alimiter=limit=0.89:level=false[ao]"]
+    elif lift:
+        parts.append(f"[{a}]aformat=sample_rates=48000:channel_layouts=stereo{lift},alimiter=limit=0.89:level=false,apad[ao]")
     else:
         parts.append(f"[{a}]apad[ao]")  # never let the sound end before the picture (-t trims both)
 

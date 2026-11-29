@@ -91,7 +91,7 @@ def sheet(frames: list[tuple[Path, str]], dst: Path, cols: int = 3) -> None:
     page.save(dst, quality=90)
 
 
-def make(sb: dict, size: str, out_dir: Path, build, moving: bool = True) -> list[Path]:
+def make(sb: dict, size: str, out_dir: Path, build, moving: bool = True, only: list[int] | None = None) -> list[Path]:
     """Draw the storyboard, keep one still per scene in out_dir (and a short moving
     preview of each, unless moving is False), delete the working video."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -100,7 +100,9 @@ def make(sb: dict, size: str, out_dir: Path, build, moving: bool = True) -> list
         video = work / "stills.mp4"
         build(sb, video, size)
         files = []
-        for i, sc in enumerate(sb["scenes"]):
+        keep = [i for i in range(len(sb["scenes"])) if only is None or i + 1 in only]
+        for i in keep:
+            sc = sb["scenes"][i]
             t0, t1 = sb["_spans"][i]
             at = settled(sc, t0, t1)
             dst = out_dir / f"scene-{i + 1:02d}.jpg"
@@ -109,7 +111,7 @@ def make(sb: dict, size: str, out_dir: Path, build, moving: bool = True) -> list
         sheet(files, out_dir / "stills.jpg")
         gifs = []
         if moving:  # the stills show how each scene looks once settled; these show how it moves
-            for i in range(len(sb["scenes"])):
+            for i in keep:
                 t0, t1 = sb["_spans"][i]
                 g = out_dir / f"scene-{i + 1:02d}.gif"
                 motion(video, t0, t1, g)

@@ -18,6 +18,7 @@ What it looks for, in the order a viewer meets it:
 from __future__ import annotations
 
 import re
+import time
 from dataclasses import dataclass
 
 GRAPHIC = {"text", "stat", "chart", "line_chart", "quote", "timeline", "list", "compare", "title"}
@@ -60,6 +61,8 @@ def words_of(sc: dict) -> list[str]:
     bits += [str(p.get("label") or "") for p in sc.get("pins") or [] if isinstance(p, dict)]
     if isinstance(sc.get("callout"), dict):
         bits.append(str(sc["callout"].get("label") or ""))
+    if isinstance(sc.get("chat"), dict):  # a stand-in chat: the question and the reply are read on screen
+        bits += [str(sc["chat"].get("ask") or ""), str(sc["chat"].get("reply") or "")]
     for k in ("page", "card"):  # words drawn on an editorial page or beside a tilted card
         if isinstance(sc.get(k), dict) and not (k == "page" and sc.get("text")):
             bits += [str(sc[k].get(x) or "") for x in ("text", "label", "note")]
@@ -84,7 +87,8 @@ def empty(sc: dict) -> str | None:
     t = sc.get("type")
     need = {"text": ("text",), "title": ("text",), "stat": ("value",), "chart": ("bars",), "line_chart": ("points",),
             "quote": ("text",), "timeline": ("items",), "list": ("items",), "clip": ("file",), "image": ("file",),
-            "archive": ("file",), "map": ("image", "pins"), "slam": ("text",), "date": ("text",), "scramble": ("text",)}.get(t, ())
+            "archive": ("file",), "map": ("image", "pins"), "slam": ("text",), "date": ("text",), "scramble": ("text",),
+            "chat": ("chat",)}.get(t, ())
     for k in need:
         if sc.get(k) in (None, "", []):
             return f"no {k} yet"
@@ -373,6 +377,32 @@ STANDIN = re.compile(r"\b(mock-?ups?|placeholder|dummy|lorem|fake (?:page|site|s
 OTHERWAY = re.compile(r"\b(or you can|alternatively|another way|or just ask|or ask your)\b", re.I)
 PLACE = re.compile(r"\b(?:the )?(?:download|settings|sign[- ]?in|login|home|install|releases?|account) (?:page|button|menu|screen)\b|"
                    r"\bclick (?:the )?\w+ (?:button|link|tab)\b", re.I)
+NEEDS = re.compile(r"\b(?:you(?:'ll| will)? need|you need to have|requires?|make sure you have|first,? (?:install|download|get))\s+"
+                   r"((?:an? |the |your )?[\w.+#-]+(?: [\w.+#-]+){0,3})", re.I)
+EXPLAINS = re.compile(r"\b(is an?|are|it's an?|lets you|helps you|which|a free|free|download(?:ed)? (?:it )?from|get it (?:from|at)|"
+                      r"sign up|from|at|www\.|https?://|\.(?:com|org|io|dev|app)\b|install(?:ed)? (?:it )?(?:with|from)|comes with|already on)\b", re.I)
+DONE = re.compile(r"(\u2713|\b(done|downloaded|installed|ready|saved|signed in|you(?:'ll)? (?:now )?see|now you have|it works|working)\b)", re.I)
+CHATTY = re.compile(r"\b(ask (?:your|an|the) (?:ai|assistant|chatbot)|your ai|chat ?bot|ai chat|assistant replies|type (?:this|it) (?:in|into) (?:the )?chat)\b", re.I)
+ROUTE_DAYS = 7  # how old a check of the live pages may be before a render
+_SMALL = {"a", "an", "the", "your", "it", "this", "that", "to", "and", "or", "of", "for", "on", "in", "with"}
+
+
+def _needed(scenes: list[dict]) -> list[tuple[int, str]]:
+    """Things a how-to says the viewer needs: (scene, the thing as written)."""
+    out = []
+    for i, sc in enumerate(scenes, 1):
+        for m in NEEDS.finditer(" ".join(words_of(sc))):
+            out.append((i, m.group(1).strip(" .,:;")))
+        if sc.get("beat") == "need":
+            out += [(i, str(x)) for x in sc.get("items") or [] if not isinstance(x, (list, tuple))]
+    return out
+
+
+def _key(thing: str) -> str:
+    ws = [x for x in re.findall(r"[\w.+#-]+", thing.lower()) if x not in _SMALL and len(x) > 1]
+    return ws[0] if ws else ""
+
+
 ROUTE = re.compile(r"\b(search|go to|open|visit|type|navigate|www\.|https?://|\.com\b|from the menu|in the menu)", re.I)
 
 
@@ -382,7 +412,7 @@ def craft(sb: dict, scenes: list[dict], add) -> None:
     said twice, stretches where nothing changes, and cuts that land mid-thought."""
     n = len(scenes)
     b = sb.get("brief") or {}
-    kind = b.get("kind") or ""
+    kind = b.get("kind") or sb.get("kind") or ""
     words = [words_of(sc) for sc in scenes]
     roots = [_roots(w) for w in words]
     prom = promise(sb)
@@ -510,6 +540,49 @@ def craft(sb: dict, scenes: list[dict], add) -> None:
             if OTHERWAY.search(line) and not sc.get("alternative"):
                 add("other-way-mixed", "note", i, f"\"{OTHERWAY.search(line).group(0)}\" mixes another way into this step",
                     "give it its own scene with \"alternative\": \"Another way\" (it gets a clear label), so the main path stays simple")
+        # what the viewer needs is explained: what it is, and where to get it
+        said = [(j, " ".join(words_of(sc))) for j, sc in enumerate(scenes, 1)]
+        for i, thing in _needed(scenes):
+            k = _key(thing)
+            if not k:
+                continue
+            rest = thing[len(re.match(r"\W*\w+", thing).group(0)):] if re.match(r"\W*\w+", thing) else ""
+            ok = bool(EXPLAINS.search(rest)) or any(
+                k in txt.lower() and EXPLAINS.search(re.sub(re.escape(thing), " ", txt, flags=re.I)) for j, txt in said)
+            if not ok:
+                add("named-unexplained", "note", i, f"\"{thing}\" is named as something the viewer needs, but never explained",
+                    "say what it is and where to get it (a site, a store, \"already on your Mac\"), on screen or in the voice")
+        # each step ends on its result, held long enough to see
+        for i, sc in enumerate(scenes, 1):
+            if sc.get("beat") != "step" or sc.get("alternative"):
+                continue
+            if not sc.get("result") and not DONE.search(" ".join(words_of(sc))):
+                add("no-result", "note", i, "this step cuts away straight after the action, without showing it worked",
+                    "end it on the result: \"result\": \"Downloaded\" shows a tick and the word for the last second, with a soft sound")
+            elif sc.get("result") and float(sc.get("seconds") or 3) < need_seconds(sc) + 0.9:
+                add("result-short", "note", i, "the result needs about a second to be seen, and this step is too short to hold it",
+                    f"give the scene about {need_seconds(sc) + 0.9:.1f} s")
+        # an AI chat shown as a plain card doesn't read as a chat
+        for i, sc in enumerate(scenes, 1):
+            if sc.get("type") in ("text", "title", "quote") or (sc.get("type") == "image" and str(sc.get("file") or "").startswith("icon:")):
+                if CHATTY.search(" ".join(words_of(sc))):
+                    add("chat-plain", "note", i, "an AI chat is shown as a plain card, which viewers won't read as a chat",
+                        "use the creator's own recording of their assistant, or a \"chat\" scene: a message box, send, typing dots and the reply appearing")
+        # the real route, re-checked just before the render (sites change)
+        live = [i for i, sc in enumerate(scenes, 1) if (sc.get("type") == "clip" and sc.get("screen", True))
+                or ROUTE.search(_line_of(sc)) or PLACE.search(_line_of(sc))]
+        if live:
+            when = str(sb.get("route_checked") or "")
+            age = None
+            try:
+                age = (time.time() - time.mktime(time.strptime(when[:10], "%Y-%m-%d"))) / 86400
+            except ValueError:
+                pass
+            if age is None or age > ROUTE_DAYS:
+                add("route-unchecked", "note", live[0],
+                    "the steps follow live pages, and they haven't been checked against the real site " + ("yet" if age is None else f"for {age:.0f} days"),
+                    "open each page the way the viewer would, just before rendering; fix any step that changed, then set "
+                    f"\"route_checked\": \"{time.strftime('%Y-%m-%d')}\"")
         first = next((i for i, sc in enumerate(scenes) if PLACE.search(_line_of(sc))), None)
         if first is not None and not any(ROUTE.search(_line_of(sc)) for sc in scenes[: first + 1]):
             add("no-path", "note", first + 1, f"the viewer is shown \"{PLACE.search(_line_of(scenes[first])).group(0)}\" but not how to get there",

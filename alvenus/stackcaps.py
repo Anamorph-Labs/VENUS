@@ -137,7 +137,7 @@ def layout(texts: list[str], k0: int, k1: int, w: int, h: int, max_w: float, big
 
 def stack_events(words, w: int, h: int, accent: str, skip: set[int] = frozenset()) -> list[str]:
     from .placement import safe_box
-    from .style import _esc, _t, _where
+    from .style import _esc, _t, _where, card_end, settle
 
     ws = [x for x in words if x.line not in skip]
     groups: list[list] = []
@@ -146,12 +146,13 @@ def stack_events(words, w: int, h: int, accent: str, skip: set[int] = frozenset(
             groups[-1].append(x)
         else:
             groups.append([x])
+    groups = settle(groups)
     L, T, R, B = safe_box(w, h)
     max_w = (R - L) * 0.96
     out = []
     for gi, g in enumerate(groups):
         nxt = groups[gi + 1][0].start if gi + 1 < len(groups) else None
-        g_end = g[-1].end + 0.6 if nxt is None else min(g[-1].end + 0.6, nxt - 0.02)
+        g_end = card_end(g, None if nxt is None else nxt - 0.02, 0.6)
         k0, k1 = _key_range(g)
         texts = [_clean(x.text, k0 <= j < k1) for j, x in enumerate(g)]
         lay = layout(texts, k0, k1, w, h, max_w, g[0].line in BIG_FIRST, SIDE.get(g[0].line))

@@ -42,7 +42,7 @@ python -m unittest discover -s tests 2>&1 | tail -3
 echo "4. Add-ons load and the test render"
 alvenus suggest --addons >/dev/null; ok "add-ons load"
 cp tools/ci-storyboard.json "$T/sb.json"
-alvenus approve "$T/sb.json" --by "the test machine (a test render only)" >/dev/null
+alvenus approve "$T/sb.json" --by "the test machine (a test render only)" --no-stills "a test render only" >/dev/null
 alvenus make "$T/sb.json" --draft --no-fix --out "$T/base.mp4" >/dev/null
 for f in alvenus/addons/styles/*.json; do
   [ -e "$f" ] || continue

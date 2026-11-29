@@ -4,6 +4,12 @@ Each release, newest first, in plain words. `alvenus update --check` reads this 
 so keep the heading shape: `## VERSION (DATE)` and one `-` line per change.
 
 ## Coming in the next release
+- How-tos: each step can end on its result (a tick and a word, held for a second), things the viewer needs are explained, and the story check asks for the live pages to be checked again before a render.
+- A stand-in AI chat that reads as a chat: a message box, the question typed and sent, typing dots and the reply appearing word by word.
+- The check measures screen captures against the video's light or dark look and says when one should be captured in the other mode.
+- `alvenus stills --changed` draws only the scenes that changed, and approval waits until they have been seen.
+- `"sound_lift"` (`--sound-lift`) boosts the sound already there (level, low end, room, width) and never adds new sounds.
+- Short caption cards stay until their last word has landed and been read.
 - Accent words can be drawn in ivory serif italic (`"accent_words"`), so they read on dark footage while tags and blocks keep the brand colour.
 - `"brand": true` now uses your saved kit (it was quietly ignored), so a style pack's own accent no longer replaces yours.
 - Pages have soft sounds: air as a card slides in, a light pop as the words land, a pencil tick as a note draws, a soft thud under a big word.

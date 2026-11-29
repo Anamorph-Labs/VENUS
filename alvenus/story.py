@@ -28,7 +28,7 @@ IMAGES = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff"}
 
 def _still(f: str) -> bool:
     return Path(f).suffix.lower() in IMAGES or not has_video(f)
-KINDS = {"clip", "image", "title", "text", "stat", "chart", "line_chart", "quote", "timeline", "map", "split", "list", "compare", "archive", "slam", "date", "scramble"}
+KINDS = {"clip", "image", "title", "text", "stat", "chart", "line_chart", "quote", "timeline", "map", "split", "list", "compare", "archive", "slam", "date", "scramble", "chat"}
 EXAMPLE = {
     "aspect": "16:9", "look": "natural", "accent": "#FFD23F", "music": "song.mp3", "voiceover": None,
     "transition": "crossfade", "transition_seconds": 0.4, "cut_on_beat": True, "captions": True, "progress": False,
@@ -48,6 +48,7 @@ EXAMPLE = {
         {"type": "image", "file": "lanterns.jpg", "seconds": 3, "caption": "And everyone stays."},
         {"type": "text", "text": "Come lose track of time.", "big_words": ["time"], "seconds": 3},
         {"type": "scramble", "text": "Cheap", "to": "Free", "seconds": 2.5},
+        {"type": "chat", "chat": {"ask": "Where is the night market?", "reply": "By the old harbour, every Friday from six."}, "seconds": 5},
         {"type": "slam", "text": "The Night Market", "small": "This summer", "texture": "newsprint", "seconds": 3},
         {"type": "date", "text": "Opens 21 June", "seconds": 3},
     ],
@@ -158,6 +159,12 @@ def load(path: Path, data: dict | None = None) -> dict:
         problems += grow_.problems(sc, i, i + 1 >= len(sb.get("scenes") or []))
         if kind == "split" and not (sc.get("left", {}).get("file") and sc.get("right", {}).get("file")):
             problems.append(f"scene {i + 1}: a split scene needs left.file and right.file")
+        if kind == "chat" and not sc.get("_job"):
+            from .chatui import parts_missing
+
+            miss = parts_missing(sc.get("chat") if isinstance(sc.get("chat"), dict) else {})
+            if miss:
+                problems.append(f"scene {i + 1}: a chat scene needs \"chat\" with " + " and ".join(miss))
         if kind in ("slam", "date", "scramble") and not str(sc.get("text") or "").strip() and not sc.get("_job"):
             problems.append(f"scene {i + 1}: a {kind} card needs \"text\"")
         if kind in ("slam", "date", "scramble") and sc.get("texture"):
@@ -331,6 +338,10 @@ def _scene_video(sc: dict, d: float, w: int, h: int, fps: float, out: Path, k: i
         from .archive import scene_video as archive_video
 
         archive_video(sc, d, w, h, fps, out, sc.get("_k", k), sc.get("_accent", "#C0392B"))
+    elif sc["type"] == "chat":  # a stand-in AI chat that looks like one: box, send, typing dots, reply
+        from .chatui import chat_scene
+
+        chat_scene(sc, d, w, h, fps, out)
     elif motion.has_picture(sc):  # a print scanned and lifted, a tilted card, or a still brought to life
         motion.picture(sc, d, w, h, fps, out)
     else:
@@ -572,7 +583,7 @@ def build(sb: dict, out: Path, size: str, fps: float = 30.0) -> list[str]:
         sc["_bg"], sc["_accent"] = sb.get("background", "dark"), sb.get("accent", "#FFD23F")
         if sb.get("fonts"):
             sc["_fonts"] = sb["fonts"]
-        footage = sc.get("file") or sc["type"] in ("clip", "image", "map", "split", "archive", "slam", "date", "scramble")
+        footage = sc.get("file") or sc["type"] in ("clip", "image", "map", "split", "archive", "slam", "date", "scramble", "chat")
         sc["_dir"] = 0 if footage or not moving else (1 if k % 2 == 0 else -1)
         sc["_verse"] = sc["type"] == "quote" and (sc.get("style") or sb.get("quote_style")) == "verse"
     howto = (sb.get("brief") or {}).get("kind") == "how-to" or sb.get("how_to")
@@ -792,6 +803,13 @@ def build(sb: dict, out: Path, size: str, fps: float = 30.0) -> list[str]:
 
             lab = sc["alternative"] if isinstance(sc["alternative"], str) else "Another way"
             more += tag_events(lab, t0, t1, w, h, sb.get("accent", "#FFD23F"))
+        if sc.get("result"):  # a how-to step ends on what it achieved ("downloaded"), held, with a soft tick
+            from .graphics import RESULT_HOLD, result_events
+
+            done = result_events(str(sc["result"]), t0, t1, w, h, sb.get("accent", "#FFD23F"))
+            more += done
+            if done:
+                pops.append(max(t0 + 0.42, t1 - RESULT_HOLD + 0.12))
         if sc.get("callout") and not (design and sc["type"] in ("clip", "image", "title", "text")):
             c = sc["callout"]
             more += callout_events(float(c["x"]), float(c["y"]), str(c["label"]), t0, t1, w, h, sb.get("accent", "#FFD23F"))
@@ -883,7 +901,7 @@ def build(sb: dict, out: Path, size: str, fps: float = 30.0) -> list[str]:
                         music_open=open_spec(sb.get("music_open")),
                         music_stop=float(sb["music_stop"]) if sb.get("music_stop") not in (None, False) else None,
                         sfx_gain=min(12.0, max(-12.0, float(sb.get("sfx_volume", 0.0)))),
-                        voice_gap=min(20.0, max(0.0, float(sb.get("voice_gap", 10.0)))),
+                        voice_gap=min(20.0, max(0.0, float(sb.get("voice_gap", 10.0)))), sound_lift=sb.get("sound_lift"),
                         caption_places=False if sb.get("caption_placement") == "fixed" else
                         {i: p for i, sc in enumerate(scenes) if (p := parse_place(sc.get("caption_place")))},
                         end_card=sb.get("end_card"), card_len=float(sb.get("end_card_seconds", 2.5)), words=words or None, look=sb.get("look", "natural"),

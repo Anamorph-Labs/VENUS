@@ -187,6 +187,25 @@ def cmd_mark(a: argparse.Namespace) -> None:
               "change it with: alvenus mark on | off (one video: --no-mark, or \"venus_mark\": false in the storyboard)")
 
 
+def _lift_arg(spec) -> dict | bool | None:
+    """--sound-lift 'on' or 'level=2,low=3' into what finish() takes."""
+    if not spec:
+        return None
+    if isinstance(spec, (dict, bool)):
+        return spec
+    if str(spec).strip().lower() in ("on", "yes", "true"):
+        return True
+    out = {}
+    for part in str(spec).split(","):
+        k, _, v = part.partition("=")
+        if k.strip() in ("level", "low", "space", "width"):
+            try:
+                out[k.strip()] = float(v)
+            except ValueError:
+                raise SystemExit(f"--sound-lift: {part!r} needs a number, e.g. level=2")
+    return out or None
+
+
 def cmd_cut(a: argparse.Namespace) -> None:
     if not getattr(a, "accent", None):
         from . import brand
@@ -448,7 +467,7 @@ def cmd_cut(a: argparse.Namespace) -> None:
         font_notes = brand.font_setup((_kit() or {}).get("fonts"))
         finish_notes = font_notes + finish(base, out, ASPECTS[a.aspect], fps, line_spans(clips), cutaways, music, a.music_lufs,
                               music_duck=getattr(a, "music_duck", 12.0), sfx_gain=getattr(a, "sfx_volume", 0.0), title=a.title, end_card=a.end_card,
-                              voice_gap=getattr(a, "voice_gap", 10.0), caption_places=False if getattr(a, "fixed_captions", False) else None,
+                              voice_gap=getattr(a, "voice_gap", 10.0), sound_lift=_lift_arg(getattr(a, "sound_lift", None)), caption_places=False if getattr(a, "fixed_captions", False) else None,
                               srt=srt if a.captions and not pop else None,
                               words=words if pop else None, look=a.look, accent=a.accent,
                               lower_thirds=lower_thirds, card_lines=card_lines, all_words=words,
@@ -650,11 +669,23 @@ def cmd_stills(a: argparse.Namespace) -> None:
     if aspect not in ASPECTS:
         raise SystemExit(f"aspect {aspect!r}: choose from {', '.join(sorted(ASPECTS))}")
     out = Path(a.out) if a.out else src.with_name(src.stem.replace(".nodes", "") + ".stills")
-    print(f"drawing a still of each of the {len(sb['scenes'])} scenes (no video is kept)")
-    files = make(sb, ASPECTS[aspect], out, story.build, moving=not a.no_motion)
+    from .approval import changed_scenes, mark_seen
+
     n = len(sb["scenes"])
-    print(f"wrote {n} stills and the sheet {out / 'stills.jpg'}" + ("" if a.no_motion else f", and a short moving preview of each "
-          f"scene (scene-01.gif ...)") + ": show them to the creator before they say yes")
+    only = None
+    if a.changed:
+        only = changed_scenes(src)
+        if not only:
+            print("no scene has changed since the last approval: nothing new to show")
+            return
+        print(f"drawing stills of the {len(only)} scene{'s' if len(only) > 1 else ''} changed since the last approval "
+              f"({', '.join(map(str, only))}; no video is kept)")
+    else:
+        print(f"drawing a still of each of the {n} scenes (no video is kept)")
+    files = make(sb, ASPECTS[aspect], out, story.build, moving=not a.no_motion, only=only)
+    mark_seen(src, only or list(range(1, n + 1)))
+    print(f"wrote {len(only) if only else n} stills and the sheet {out / 'stills.jpg'}" + ("" if a.no_motion else ", and a short moving "
+          "preview of each (scene-01.gif ...)") + ": show them to the creator before they say yes")
 
 
 def cmd_terminal(a: argparse.Namespace) -> None:
@@ -1124,6 +1155,12 @@ def cmd_check(a: argparse.Namespace) -> None:
             if r["weak"]:
                 findings.append(storycheck.Finding("note", r["scene"], "", f"the picture may not show what is said over it (match {r['match']:.2f}, measured)",
                                                    "look at it: swap the picture, or keep it if the contrast is meant", "picture-off-line"))
+        from . import themecheck
+
+        for n, b, side in themecheck.clashes(loaded):  # a dark site in a light video, or the other way round
+            findings.append(storycheck.Finding("note", n, "", f"this screen is {'dark' if b < side else 'bright'} in a "
+                                               f"{'light' if side > 0.5 else 'dark'} video (brightness {b:.2f} against {side:.2f}, measured)",
+                                               themecheck.advice(b, side), "screen-theme"))
     except SystemExit as e:  # the storyboard can't be built as written: that is weak too
         for line in str(e).splitlines()[1:]:
             findings.insert(0, storycheck.Finding("weak", 0, "", line.strip(), "fix the storyboard file"))
@@ -1169,10 +1206,16 @@ def cmd_approve(a: argparse.Namespace) -> None:
     if w and not a.anyway:
         raise SystemExit(f"the story check still finds {len(w)} weak point{'s' if len(w) > 1 else ''} (alvenus check {p}). "
                          "Fix them, or if the creator wants it as it is: approve --anyway \"their reason\"")
-    from .approval import changed_since
+    from .approval import changed_since, unseen
 
+    left = unseen(p)
+    if left and not a.no_stills:
+        raise SystemExit(f"the creator hasn't seen a still of scene{'s' if len(left) > 1 else ''} {', '.join(map(str, left))} as "
+                         f"{'they are' if len(left) > 1 else 'it is'} now. Before any render, show every changed scene:\n"
+                         f"  alvenus stills {p} --changed     (then show them the sheet and the moving previews)\n"
+                         "and approve on their yes. If the creator said they don't need to see them: approve --no-stills \"their words\"")
     moved = changed_since(p)
-    rec = approve(p, a.by, a.anyway or "")
+    rec = approve(p, a.by, a.anyway or a.no_stills or "")
     if moved:
         print("changed since the last approval (approved parts stay as they were unless the creator asked):\n"
               + "\n".join(f"   {where}: {', '.join(keys)}" for where, keys in moved)
@@ -1628,6 +1671,9 @@ def main(argv: list[str] | None = None) -> None:
     c.add_argument("--sfx-volume", type=float, default=0.0, help="sound effects louder (+) or softer (-), in dB")
     c.add_argument("--voice-gap", type=float, default=10.0,
                    help="how far (dB) the voice always sits over the music, measured on every line; the music goes further down where needed (0 = off)")
+    c.add_argument("--sound-lift", metavar="SPEC",
+                   help="boost the sound already there, never adding new sounds: 'on' for a gentle lift, or "
+                        "'level=2,low=3,space=0.3,width=0.3' (dB, dB, 0-1, 0-1)")
     c.add_argument("--caption-words", default="2-6", help="words per caption card, fewest-most (default 2-6)")
     c.add_argument("--fixed-captions", action="store_true", help="keep captions in one spot instead of placing them shot by shot")
     c.add_argument("--title", help="opening title, shown over the first seconds")
@@ -1708,6 +1754,7 @@ def main(argv: list[str] | None = None) -> None:
     st.add_argument("--style", help="a style pack, as for make")
     st.add_argument("--draft", action="store_true", help="smaller and quicker stills")
     st.add_argument("--no-motion", action="store_true", help="stills only, without the short moving preview of each scene")
+    st.add_argument("--changed", action="store_true", help="only the scenes new or changed since the last approval")
     st.set_defaults(func=cmd_stills)
 
     tm = sub.add_parser("terminal", help="a terminal recording (macOS script -r, asciinema, script --timing) drawn as a sharp "
@@ -1807,6 +1854,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("storyboard")
     ap.add_argument("--by", required=True, help="who said yes (the creator's name)")
     ap.add_argument("--anyway", metavar="REASON", help="approve although the story check finds weak points, with the creator's reason")
+    ap.add_argument("--no-stills", metavar="REASON", help="approve without stills of the changed scenes, only when the creator said so (their words)")
     ap.set_defaults(func=cmd_approve)
 
     nd = sub.add_parser("nodes", help="the video as named nodes your AI can point at: show, set, lock, move, and a map to look at",

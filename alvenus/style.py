@@ -187,6 +187,45 @@ _JOIN = {"the", "a", "an", "of", "to", "and", "or", "but", "with", "in", "on", "
          "our", "their", "this", "that", "his", "her", "its", "from", "into", "by"}
 
 
+# A short card stays until its last word has landed and been read: about
+# LAND for the word to arrive, then SETTLE to take it in. When the next card
+# would come sooner, it joins this one (same line, still within the limit),
+# or else its first words wait until this one has settled.
+LAND = 0.19
+SETTLE = 0.5
+
+
+def settle(groups: list[list], hi: int | None = None) -> list[list]:
+    """Cards in order, each kept until its last word has landed plus SETTLE."""
+    from dataclasses import replace
+
+    hi = hi or CARD_WORDS[1]
+    out: list[list] = []
+    for g in groups:
+        if out:
+            prev = out[-1]
+            ready = prev[-1].start + LAND + SETTLE
+            if g[0].start < ready:
+                if getattr(prev[-1], "line", None) == getattr(g[0], "line", None) and len(prev) + len(g) <= hi:
+                    out[-1] = prev + g
+                    continue
+                moved, cur = [], ready
+                for x in g:  # the words wait, one after another, and catch up with the voice
+                    if x.start < cur:
+                        x = replace(x, start=round(cur, 3), end=round(max(x.end, cur + 0.06), 3))
+                        cur += 0.06
+                    moved.append(x)
+                g = moved
+        out.append(g)
+    return out
+
+
+def card_end(g: list, nxt: float | None, tail: float) -> float:
+    """When a card leaves: `tail` after its last word, never before that word has settled, never over the next card."""
+    end = max(g[-1].end + tail, g[-1].start + LAND + SETTLE)
+    return end if nxt is None else min(end, nxt)
+
+
 def chunks(words, vertical: bool) -> list[list]:
     """Caption cards that read at a glance (see CARD_WORDS)."""
     lo, hi = CARD_WORDS
@@ -212,7 +251,7 @@ def chunks(words, vertical: bool) -> list[list]:
             merged[-1] = merged[-1] + g
         else:
             merged.append(g)
-    return merged
+    return settle(merged, hi)
 
 
 def _cards(pc: list, lo: int, hi: int, max_chars: int) -> list[list]:
@@ -333,7 +372,7 @@ def keyword_events(words, w: int, h: int, accent: str, skip: set[int] = frozense
     rows = []
     for g_i, g in enumerate(groups):
         nxt = groups[g_i + 1][0].start if g_i + 1 < len(groups) else None
-        g_end = g[-1].end + 0.25 if nxt is None else min(g[-1].end + 0.25, nxt)
+        g_end = card_end(g, nxt, 0.25)
         k = _key_word(g)
         key = g[k]
         rest_text = " ".join(x.text for j, x in enumerate(g) if j != k)
@@ -396,9 +435,7 @@ def pop_events(words, w: int, h: int, accent: str, skip: set[int] = frozenset())
     rows = []
     for g_i, g in enumerate(groups):
         nxt = groups[g_i + 1][0].start if g_i + 1 < len(groups) else None
-        g_end = g[-1].end + 0.2
-        if nxt is not None:
-            g_end = min(g_end, nxt)
+        g_end = card_end(g, nxt, 0.2)
         texts = [x.text for x in g]
         lines = [" ".join(texts)]
         if text_width(lines[0], cap, "Inter-ExtraBold.otf") > (R - L) * 0.94 and len(g) >= 2:

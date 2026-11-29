@@ -834,3 +834,43 @@ def tag_events(label: str, start: float, end: float, w: int, h: int, accent: str
         f"Dialogue: 10,{_t(t0 + 0.15)},{_t(end)},Card,,0,0,0,,{{\\an4\\pos({L + pad},{T + bh // 2})\\fnInter ExtraBold\\fs{size}"
         f"\\fsp{round(size * 0.08)}\\bord0\\shad0\\1c&H00FFFFFF&\\fad(160,200)}}{_esc(text)}",
     ]
+
+
+RESULT_HOLD = 0.9  # seconds the result of a step stays on screen before the next part
+
+
+def result_events(label: str, start: float, end: float, w: int, h: int, accent: str) -> list[str]:
+    """The visible end of a how-to step ("downloaded", "installed"): a white
+    pill near the bottom with a tick drawn in the accent colour and the result
+    in ink, arriving `RESULT_HOLD` seconds before the scene ends and holding,
+    so the step ends on something done instead of a cut straight after the
+    action. Returns [] when the scene is too short to hold it."""
+    from .placement import safe_box
+    from .style import text_width
+
+    t0 = max(start + 0.3, end - RESULT_HOLD)
+    if end - t0 < 0.5:
+        return []
+    size = round(0.04 * min(w, h))
+    text = label.strip().rstrip(".")
+    tw = text_width(text, size, "Inter-ExtraBold.otf")
+    tick = round(size * 1.05)
+    pad = round(size * 0.7)
+    bw, bh = round(pad + tick + size * 0.45 + tw + pad), round(size * 1.9)
+    _, _, _, B = safe_box(w, h)
+    x, y = round((w - bw) / 2), round(B - size * 0.6)
+    r = bh // 2
+    pill = (f"m {r} 0 l {bw - r} 0 b {bw} 0 {bw} {bh} {bw - r} {bh} l {r} {bh} b 0 {bh} 0 0 {r} 0")
+    tx, ty = x + pad, y - bh // 2 - tick // 2  # the tick's top-left
+    k = tick
+    mark = (f"m 0 {k * 0.55:.0f} l {k * 0.18:.0f} {k * 0.37:.0f} {k * 0.4:.0f} {k * 0.6:.0f} {k * 0.84:.0f} {k * 0.12:.0f} "
+            f"{k:.0f} {k * 0.3:.0f} {k * 0.4:.0f} {k * 0.95:.0f}")
+    grow = "\\fscx70\\fscy70\\t(0,160,\\fscx104\\fscy104)\\t(160,260,\\fscx100\\fscy100)"
+    return [
+        f"Dialogue: 11,{_t(t0)},{_t(end)},Card,,0,0,0,,{{\\an7\\pos({x},{y - bh})\\p1\\bord0\\shad{max(1, size // 10)}\\4c&H70000000&"
+        f"\\1c&H00F4F1EA&\\fad(120,120)}}{pill}{{\\p0}}",
+        f"Dialogue: 12,{_t(t0 + 0.12)},{_t(end)},Card,,0,0,0,,{{\\an7\\pos({tx},{ty})\\p1\\bord0\\shad0\\1c{ass_colour(accent)}"
+        f"{grow}\\fad(60,120)}}{mark}{{\\p0}}",
+        f"Dialogue: 12,{_t(t0 + 0.12)},{_t(end)},Card,,0,0,0,,{{\\an4\\pos({tx + tick + round(size * 0.45)},{y - bh // 2})"
+        f"\\fnInter ExtraBold\\fs{size}\\bord0\\shad0\\1c&H001F1B1B&\\fad(120,120)}}{_esc(text)}",
+    ]
