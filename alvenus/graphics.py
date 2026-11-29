@@ -814,21 +814,42 @@ def callout_events(x: float, y: float, label: str, start: float, end: float, w: 
     return rows
 
 
-def tag_events(label: str, start: float, end: float, w: int, h: int, accent: str) -> list[str]:
-    """A small label in the top-left corner for a scene that shows another way
-    to do a step ("Another way", "Or ask your AI"): an accent plate with the
-    words on it, sliding in, so the viewer knows this is not the main path."""
-    from .placement import safe_box
+def tag_size(label: str, w: int, h: int) -> tuple[int, int]:
+    """(width, height) of the "Another way" plate."""
     from .style import text_width
 
     size = round(0.036 * min(w, h))
     text = label.strip().upper()
     tw = text_width(text, size, "Inter-ExtraBold.otf") + len(text) * round(size * 0.08)  # letters plus their spacing
+    return round(tw + 2 * round(size * 0.55)), round(size * 1.6)
+
+
+def band_row(layer: int, start: float, end: float, x0: int, y0: int, bw: int, bh: int, colour: str) -> str:
+    """A soft band of the picture's own colour behind an overlay that has to sit
+    over busy detail, so the overlay reads on a calm margin, not across text."""
+    m = round(0.6 * bh)
+    return (f"Dialogue: {layer},{_t(start)},{_t(end)},Card,,0,0,0,,{{\\an7\\pos({x0 - m},{y0 - m})\\p1\\bord0\\shad0"
+            f"\\1c{colour}\\1a&H18&\\blur{max(3, m // 3)}\\fad(200,200)}}m 0 0 l {bw + 2 * m} 0 {bw + 2 * m} {bh + 2 * m} 0 {bh + 2 * m}{{\\p0}}")
+
+
+def tag_events(label: str, start: float, end: float, w: int, h: int, accent: str,
+               spot: tuple[int, int] | None = None, band: str | None = None) -> list[str]:
+    """A small label in a corner for a scene that shows another way to do a
+    step ("Another way", "Or ask your AI"): an accent plate with the words on
+    it, sliding in, so the viewer knows this is not the main path. `spot` is
+    its top-left corner (by default the top-left of the safe area; the build
+    picks the corner with no readable text under it), and `band` lays a soft
+    band of that colour behind it when every corner is busy."""
+    from .placement import safe_box
+
+    size = round(0.036 * min(w, h))
+    text = label.strip().upper()
     pad = round(size * 0.55)
-    L, T, _, _ = safe_box(w, h)
-    bw, bh = round(tw + 2 * pad), round(size * 1.6)
+    bw, bh = tag_size(label, w, h)
+    L, T = spot if spot else safe_box(w, h)[:2]
     t0 = start + 0.25
-    return [
+    rows = [band_row(8, t0, end, L, T, bw, bh, band)] if band else []
+    return rows + [
         _rect(9, t0, end, L, T + bh, bw, bh, ass_colour(accent),
               f"\\clip({L},{T},{L},{T + bh})\\t(0,260,0.5,\\clip({L},{T},{L + bw},{T + bh}))\\fad(0,200)"),
         f"Dialogue: 10,{_t(t0 + 0.15)},{_t(end)},Card,,0,0,0,,{{\\an4\\pos({L + pad},{T + bh // 2})\\fnInter ExtraBold\\fs{size}"
@@ -839,13 +860,31 @@ def tag_events(label: str, start: float, end: float, w: int, h: int, accent: str
 RESULT_HOLD = 0.9  # seconds the result of a step stays on screen before the next part
 
 
-def result_events(label: str, start: float, end: float, w: int, h: int, accent: str) -> list[str]:
+def result_size(label: str, w: int, h: int) -> tuple[int, int]:
+    """(width, height) of a step's result pill."""
+    from .style import text_width
+
+    size = round(0.04 * min(w, h))
+    tw = text_width(label.strip().rstrip("."), size, "Inter-ExtraBold.otf")
+    pad = round(size * 0.7)
+    return round(pad + round(size * 1.05) + size * 0.45 + tw + pad), round(size * 1.9)
+
+
+def result_spot(w: int, h: int, bw: int, bh: int) -> tuple[int, int]:
+    """The result pill's usual top-left: centred, near the bottom of the safe area."""
+    from .placement import safe_box
+
+    size = round(0.04 * min(w, h))
+    return round((w - bw) / 2), round(safe_box(w, h)[3] - size * 0.6) - bh
+
+
+def result_events(label: str, start: float, end: float, w: int, h: int, accent: str,
+                  spot: tuple[int, int] | None = None, band: str | None = None) -> list[str]:
     """The visible end of a how-to step ("downloaded", "installed"): a white
     pill near the bottom with a tick drawn in the accent colour and the result
     in ink, arriving `RESULT_HOLD` seconds before the scene ends and holding,
     so the step ends on something done instead of a cut straight after the
     action. Returns [] when the scene is too short to hold it."""
-    from .placement import safe_box
     from .style import text_width
 
     t0 = max(start + 0.3, end - RESULT_HOLD)
@@ -856,9 +895,9 @@ def result_events(label: str, start: float, end: float, w: int, h: int, accent: 
     tw = text_width(text, size, "Inter-ExtraBold.otf")
     tick = round(size * 1.05)
     pad = round(size * 0.7)
-    bw, bh = round(pad + tick + size * 0.45 + tw + pad), round(size * 1.9)
-    _, _, _, B = safe_box(w, h)
-    x, y = round((w - bw) / 2), round(B - size * 0.6)
+    bw, bh = result_size(label, w, h)
+    x, top = spot if spot else result_spot(w, h, bw, bh)
+    y = top + bh  # (y is the pill's bottom edge)
     r = bh // 2
     pill = (f"m {r} 0 l {bw - r} 0 b {bw} 0 {bw} {bh} {bw - r} {bh} l {r} {bh} b 0 {bh} 0 0 {r} 0")
     tx, ty = x + pad, y - bh // 2 - tick // 2  # the tick's top-left
@@ -866,7 +905,7 @@ def result_events(label: str, start: float, end: float, w: int, h: int, accent: 
     mark = (f"m 0 {k * 0.55:.0f} l {k * 0.18:.0f} {k * 0.37:.0f} {k * 0.4:.0f} {k * 0.6:.0f} {k * 0.84:.0f} {k * 0.12:.0f} "
             f"{k:.0f} {k * 0.3:.0f} {k * 0.4:.0f} {k * 0.95:.0f}")
     grow = "\\fscx70\\fscy70\\t(0,160,\\fscx104\\fscy104)\\t(160,260,\\fscx100\\fscy100)"
-    return [
+    return ([band_row(10, t0, end, x, top, bw, bh, band)] if band else []) + [
         f"Dialogue: 11,{_t(t0)},{_t(end)},Card,,0,0,0,,{{\\an7\\pos({x},{y - bh})\\p1\\bord0\\shad{max(1, size // 10)}\\4c&H70000000&"
         f"\\1c&H00F4F1EA&\\fad(120,120)}}{pill}{{\\p0}}",
         f"Dialogue: 12,{_t(t0 + 0.12)},{_t(end)},Card,,0,0,0,,{{\\an7\\pos({tx},{ty})\\p1\\bord0\\shad0\\1c{ass_colour(accent)}"

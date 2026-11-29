@@ -483,6 +483,33 @@ def _cam(t: float, L: float, card, scr: bool, focus, w: int, h: int) -> tuple[fl
     return z, fx, fy
 
 
+def _pill_corner(sc: dict, d: float, fw: float, fh: float, inset: float, t_from: float) -> str:
+    """Which corner of the card its small label ("pill") sits on: the one with
+    no readable text under it while it is on screen (every moment is measured,
+    so a screen that scrolls is checked too). "below" when every corner is
+    busy: then it sits just under the card. Measures detail, not words."""
+    from .placement import BUSY, detail_map
+
+    try:
+        sw, sh = 320, 180
+        frames = list(frames_of(sc["file"], sw, sh, 4, float(sc.get("from", 0)) + t_from, max(0.25, d - t_from)))
+    except (OSError, RuntimeError):
+        return "br"
+    if not frames:
+        return "br"
+    maps = [detail_map(f) for f in frames]
+    x_r, x_l = (1 - inset - fw, 1 - inset), (inset, inset + fw)
+    y_lo, y_hi = (1 - 0.55 * fh, 1.0), (0.0, 0.55 * fh)  # (the part of the pill over the picture)
+    best = None
+    for k, (name, (xa, xb), (ya, yb)) in enumerate((("br", x_r, y_lo), ("bl", x_l, y_lo), ("tr", x_r, y_hi), ("tl", x_l, y_hi))):
+        a = [m[int(ya * sh): max(int(ya * sh) + 1, int(yb * sh)), int(xa * sw): max(int(xa * sw) + 1, int(xb * sw))] for m in maps]
+        worst = max(float(x.mean()) for x in a if x.size) if any(x.size for x in a) else 0.0
+        score = worst * (1.0 if k == 0 else 1.15) + (0.0 if k == 0 else 0.005)
+        if best is None or score < best[0]:
+            best = (score, name, worst)
+    return best[1] if best[2] <= BUSY else "below"
+
+
 def card_geometry(sc: dict, w: int, h: int, fps: float) -> dict | None:
     """A page's picture card as it sits at the end of the scene: where, its tilt,
     and its last picture (for the next page's card to grow out of)."""
@@ -662,6 +689,7 @@ def page_scene(sc: dict, d: float, w: int, h: int, fps: float, out: Path) -> Non
         pspec = pspec if isinstance(pspec, dict) else {"text": str(pspec)}
         pill = _chip(str(pspec["text"]), 28 * u)
         t_pill = float(pspec.get("at", 0.9))
+        pill_at = _pill_corner(sc, d, pill.width / card[2], pill.height / card[3], 40 * u / card[2], t_pill)
     also = None
     aspec = spec.get("also")
     if aspec and card:
@@ -800,8 +828,11 @@ def page_scene(sc: dict, d: float, w: int, h: int, fps: float, out: Path) -> Non
                     qp = _back((t - t_pill) / 0.35)
                     if t >= t_pill:
                         pim = pill if qp >= 0.999 else pill.resize((max(2, int(pill.width * (0.9 + 0.1 * qp))), max(2, int(pill.height * (0.9 + 0.1 * qp)))), Image.BICUBIC)
-                        px_ = cx + cw / 2 - 40 * u - pim.width + dx
-                        py_ = cy + ch / 2 - pim.height * 0.55
+                        right, low = pill_at in ("br", "tr", "below"), pill_at in ("br", "bl", "below")
+                        px_ = (cx + cw / 2 - 40 * u - pim.width if right else cx - cw / 2 + 40 * u) + dx
+                        py_ = ((cy + ch / 2 - pim.height * 0.55) if low else (cy - ch / 2 - pim.height * 0.45))
+                        if pill_at == "below":  # text under every corner: it sits just under the card, on the page
+                            py_ = cy + ch / 2 + 14 * u
                         frame = _paste(frame, _fade(pim, min(1.0, (t - t_pill) / 0.2) * (1 - gone)), (round(px_), round(py_)))
             for k, (img, (x, y)) in enumerate(card_imgs):  # words on white cards, one after another, joined by "+"
                 q = _ease_out((t - 0.15 - 0.35 * k) / 0.5)

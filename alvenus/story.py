@@ -791,6 +791,28 @@ def build(sb: dict, out: Path, size: str, fps: float = 30.0) -> list[str]:
     from .graphics import callout_events, compare_events, list_events
 
     more, pops = list(designed), []
+    from .placement import overlay_spot, read_frames, safe_box
+
+    _seen: list = []
+
+    _placed: dict = {}
+
+    def _clear_spot(i: int, what: str, a: float, b: float, bw: int, bh: int, spots: list):
+        """A fixed label never sits on readable text: the calmest of its spots
+        over its whole time on screen (so every zoom and scroll is checked),
+        with a soft band behind it when every spot is busy."""
+        if not _seen:
+            _seen.append(read_frames(base, 0.25, 320))
+        frames, every = _seen[0]
+        sc_ = scenes[i]
+        screen = bool(sc_.get("screen") or (sb.get("kind") == "how-to" and sc_.get("screen") is not False and sc_["type"] in ("clip", "image")))
+        name, x, y, _, band = overlay_spot(frames, every, a, b, w, h, bw, bh, spots, avoid=_placed.get(i, []), band_ok=screen)
+        _placed.setdefault(i, []).append((x, y, x + bw, y + bh))
+        if name != spots[0][0]:
+            notes.append(f"scene {i + 1}: its {what} moved to the {name} so it doesn't cover text on the screen")
+        if band:
+            notes.append(f"scene {i + 1}: its {what} sits on a soft band (text under it everywhere it could go)")
+        return (x, y), band
     for i, sc in enumerate(scenes):
         t0, t1 = spans[i]
         if sc["type"] == "list":
@@ -802,14 +824,23 @@ def build(sb: dict, out: Path, size: str, fps: float = 30.0) -> list[str]:
             more += compare_events(side(sc["left"]), side(sc["right"]), t0, t1, w, h, sb.get("accent", "#FFD23F"))
             pops += [t0 + 0.3, t0 + 0.3 + min(1.2, (t1 - t0) * 0.3)]
         if sc.get("alternative"):  # another way to do a step: labelled, so the main path stays clear
-            from .graphics import tag_events
+            from .graphics import tag_events, tag_size
 
             lab = sc["alternative"] if isinstance(sc["alternative"], str) else "Another way"
-            more += tag_events(lab, t0, t1, w, h, sb.get("accent", "#FFD23F"))
+            bw, bh = tag_size(lab, w, h)
+            L, T, R, B = safe_box(w, h)
+            spot, band = _clear_spot(i, "label", t0 + 0.25, t1, bw, bh, [("top-left", L, T), ("top-right", R - bw, T),
+                                                                          ("bottom-left", L, B - bh), ("bottom-right", R - bw, B - bh)])
+            more += tag_events(lab, t0, t1, w, h, sb.get("accent", "#FFD23F"), spot=spot, band=band)
         if sc.get("result"):  # a how-to step ends on what it achieved ("downloaded"), held, with a soft tick
-            from .graphics import RESULT_HOLD, result_events
+            from .graphics import RESULT_HOLD, result_events, result_size, result_spot
 
-            done = result_events(str(sc["result"]), t0, t1, w, h, sb.get("accent", "#FFD23F"))
+            bw, bh = result_size(str(sc["result"]), w, h)
+            L, T, R, B = safe_box(w, h)
+            cx, cy = result_spot(w, h, bw, bh)
+            spot, band = _clear_spot(i, "result", max(t0 + 0.3, t1 - RESULT_HOLD), t1, bw, bh,
+                                     [("bottom", cx, cy), ("bottom-left", L, cy), ("bottom-right", R - bw, cy), ("top", cx, T)])
+            done = result_events(str(sc["result"]), t0, t1, w, h, sb.get("accent", "#FFD23F"), spot=spot, band=band)
             more += done
             if done:
                 pops.append(max(t0 + 0.42, t1 - RESULT_HOLD + 0.12))

@@ -65,17 +65,17 @@ def box_of(name: str, bw: float, bh: float, w: int, h: int) -> tuple[float, floa
     return x0, y0, x0 + bw, y0 + bh
 
 
-def read_frames(video: Path, every: float = EVERY) -> tuple[np.ndarray, float]:
+def read_frames(video: Path, every: float = EVERY, width: int = SW) -> tuple[np.ndarray, float]:
     """Small RGB frames every `every` seconds."""
     from .media import video_size
 
     w0, h0 = video_size(video) or (16, 9)
-    sh = max(2, round(SW * h0 / max(1, w0) / 2) * 2)
+    sh = max(2, round(width * h0 / max(1, w0) / 2) * 2)
     raw = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", str(video), "-an", "-vf",
-                          f"fps={1 / every:g},scale={SW}:{sh}:flags=area,format=rgb24", "-f", "rawvideo", "-"],
+                          f"fps={1 / every:g},scale={width}:{sh}:flags=area,format=rgb24", "-f", "rawvideo", "-"],
                          capture_output=True).stdout
-    n = len(raw) // (SW * sh * 3)
-    return np.frombuffer(raw[: n * SW * sh * 3], np.uint8).reshape(n, sh, SW, 3), every
+    n = len(raw) // (width * sh * 3)
+    return np.frombuffer(raw[: n * width * sh * 3], np.uint8).reshape(n, sh, width, 3), every
 
 
 def cost_map(f: np.ndarray) -> np.ndarray:
@@ -165,3 +165,58 @@ def parse_place(v) -> str | None:
     if not s or s == "auto":
         return None
     return s if s in NAMES else None
+
+
+BUSY = 0.08  # share of sharp pixels under an overlay above which it would cover text (measured at 320 px wide)
+SHARP = 0.25  # an edge this strong (0 to 1) is a stroke of a letter, an icon or a line
+
+
+def detail_map(f: np.ndarray) -> np.ndarray:
+    """Per pixel, 1 where there is a sharp stroke (a letter, an icon, a line), else 0.
+    Read on frames about 320 px wide, where screen text still shows its strokes."""
+    g = f.astype(np.float32).mean(axis=2)
+    gy, gx = np.gradient(g)
+    return (np.minimum(np.hypot(gx, gy), 60) / 60 > SHARP).astype(np.float32)
+
+
+def overlay_spot(frames: np.ndarray, every: float, t0: float, t1: float, w: int, h: int, bw: int, bh: int,
+                 spots: list[tuple[str, int, int]], avoid: list[tuple[int, int, int, int]] = (),
+                 band_ok: bool = True) -> tuple[str, int, int, float, str | None]:
+    """Where a fixed overlay (a step label, a result pill) of bw x bh pixels
+    covers the least readable detail between t0 and t1, measured on every
+    reading in that time, so a camera that zooms or a page that scrolls is
+    checked at each moment, not only the first. `spots` are (name, left, top)
+    in order of preference; the first wins unless another is clearly calmer.
+    Returns (name, left, top, detail, band) where band is the ASS colour of a
+    soft band to lay behind it when even the calmest spot is busy (and
+    `band_ok`), else None. A spot overlapping a box in `avoid` (another
+    overlay already placed) is not used.
+    It measures detail (edges), not what the detail says."""
+    from .style import ass_colour
+
+    a, b = max(0, int(t0 / every)), max(0, int(t1 / every))
+    fs = frames[a: min(len(frames), b + 1)]
+    if not len(fs):
+        n, x, y = spots[0]
+        return n, x, y, 0.0, None
+    sh, sw = fs[0].shape[:2]
+    sx, sy = sw / w, sh / h
+    maps = [detail_map(f) for f in fs]
+    best = None
+    free = [sp for sp in spots if not any(sp[1] < ax1 and sp[1] + bw > ax0 and sp[2] < ay1 and sp[2] + bh > ay0
+                                         for ax0, ay0, ax1, ay1 in avoid)] or spots
+    for k, (name, x, y) in enumerate(free):
+        pad = 0.2 * bh
+        y0, y1 = max(0, int((y - pad) * sy)), max(1, int((y + bh + pad) * sy))
+        x0, x1 = max(0, int((x - pad) * sx)), max(1, int((x + bw + pad) * sx))
+        worst = max(float(m[y0:y1, x0:x1].mean()) if m[y0:y1, x0:x1].size else 0.0 for m in maps)
+        score = worst * (1.0 if name == spots[0][0] else 1.15) + (0.0 if name == spots[0][0] else 0.005)  # the usual spot wins a near tie
+        if best is None or score < best[0]:
+            best = (score, name, x, y, worst)
+    _, name, x, y, worst = best
+    band = None
+    if worst > BUSY and band_ok:  # every spot is over text at some moment: a soft band of the picture's own colour behind it
+        y0, y1, x0, x1 = int(y * sy), max(int(y * sy) + 1, int((y + bh) * sy)), int(x * sx), max(int(x * sx) + 1, int((x + bw) * sx))
+        rgb = np.median(np.concatenate([f[y0:y1, x0:x1].reshape(-1, 3) for f in fs]), axis=0)  # the colour right under it
+        band = ass_colour("#%02X%02X%02X" % tuple(int(c) for c in rgb))
+    return name, x, y, worst, band

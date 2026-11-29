@@ -974,6 +974,12 @@ then each step, and end on it working.
   your AI"), give it its own scene with `"alternative": "Another way"`. It gets
   a clear label in the corner, and the main path stays simple
   (`other-way-mixed`).
+- **Labels never cover readable text.** The "Another way" label, a step's
+  result and a card's small pill go where the picture under them is calm,
+  measured at every moment they are on screen (so a zoom or a scroll is
+  checked, not just the first frame); when every spot has text under it, a
+  soft band of the picture's own colour sits behind the label. The build
+  notes say where each one moved. It measures sharp detail, not what it says.
 - **Explain what you name.** A thing the viewer needs ("you need Homebrew") is
   said with what it is and where to get it, on screen or in the voice
   (`named-unexplained`).

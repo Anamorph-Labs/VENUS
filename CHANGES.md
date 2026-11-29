@@ -4,6 +4,7 @@ Each release, newest first, in plain words. `alvenus update --check` reads this 
 so keep the heading shape: `## VERSION (DATE)` and one `-` line per change.
 
 ## Coming in the next release
+- Step labels, results and card pills never sit on readable text: each goes where the screen is calm at every moment it shows (zooms and scrolls included), or gets a soft band behind it when there is nowhere calm.
 - How-tos: each step can end on its result (a tick and a word, held for a second), things the viewer needs are explained, and the story check asks for the live pages to be checked again before a render.
 - A stand-in AI chat that reads as a chat: a message box, the question typed and sent, typing dots and the reply appearing word by word.
 - The check measures screen captures against the video's light or dark look and says when one should be captured in the other mode.
