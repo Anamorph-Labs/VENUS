@@ -807,6 +807,10 @@ def build(sb: dict, out: Path, size: str, fps: float = 30.0) -> list[str]:
     for i, sc in enumerate(scenes):  # a print lands on the page with a soft snap
         if sc.get("_drop"):
             sfx.append((spans[i][0] + sc["_drop"]["at"] + 0.26, "snap"))
+    from .page import moments as page_moments
+
+    for i, sc in enumerate(scenes):  # a page's words, cards, notes and doodles bring soft sounds of their own
+        sfx += page_moments(sc, *spans[i])
     for i, sc in enumerate(scenes):  # a stamp lands with a thud
         sfx += [(t, "hit") for t in stamp_times(sc, spans[i][0])]
     from .typecards import KINDS as CARDS, moments

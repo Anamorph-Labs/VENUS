@@ -196,3 +196,21 @@ class PageStyle(unittest.TestCase):
         plain = self._draw({"type": "image", "file": str(self.pic), "page": {"text": "Run it *twice.*"}})
         f = self._draw(sc)
         self.assertGreater(np.abs(f[-1].astype(int) - plain[-1]).mean(), 1)  # the extras are on the page
+
+
+class PageSounds(unittest.TestCase):
+    def test_page_moves_bring_soft_sounds(self):
+        from alvenus import page
+        sc = {"type": "image", "file": "x.jpg", "page": {"text": "Paste one line.", "note": "Go make tea.", "doodle": "cup", "big": "x2"}}
+        ev = page.moments(sc, 10.0, 14.0)
+        kinds = [k for _, k in ev]
+        self.assertEqual(kinds.count("whoosh"), 1)  # the card slides in
+        self.assertIn("pop", kinds)
+        self.assertIn("tick", kinds)
+        self.assertIn("hit", kinds)
+        self.assertTrue(all(10.0 <= t < 14.0 for t, _ in ev))
+        sc["_card_stays"] = True  # the same card stays from the page before: no air
+        self.assertNotIn("whoosh", [k for _, k in page.moments(sc, 10.0, 14.0)])
+        sc["page"]["sounds"] = False
+        self.assertEqual(page.moments(sc, 10.0, 14.0), [])
+        self.assertEqual(page.moments({"type": "image", "file": "x.jpg"}, 0, 3), [])

@@ -156,6 +156,48 @@ def plan(scenes: list[dict], sb: dict) -> list[str]:
     return notes
 
 
+def moments(sc: dict, t0: float, t1: float) -> list[tuple[float, str]]:
+    """The page's own sounds, in video time: soft and few, on what moves. The card
+    slides in on air, the first word lands with a light pop, word cards pop one by
+    one, the note's line and the doodle draw with a pencil tick, a second window
+    comes in on air, and a big italic lands with a soft thud. The mix then keeps
+    them apart and never more than two small ones in two seconds."""
+    if not is_page(sc):
+        return []
+    spec = sc["page"]
+    L = t1 - t0
+    full = is_full(sc)
+    cards = [str(c) for c in (spec.get("cards") or [])][:3]
+    card = bool(sc.get("file")) and not full and not cards
+    n = len(words_of(sc)) if not (cards and not spec.get("text")) else 0
+    times = sc.get("_page_times")
+    times = times if isinstance(times, list) and len(times) == n else land_times(n, L)
+    last_word = (times[-1] + LAND) if times else 0.3
+    out: list[tuple[float, str]] = []
+    if card and not (sc.get("_card_stays") or sc.get("_from_full")):
+        out.append((0.2, "whoosh"))  # the card slides in from its side
+    if times:
+        out.append((times[0] + LAND * 0.5, "pop"))
+    out += [(0.15 + 0.35 * k + 0.25, "pop") for k in range(len(cards))]
+    note = str(spec.get("note") or "") if not full else ""
+    t_note = last_word + 0.15 if not cards else 0.3 + 0.35 * len(cards) + 0.2
+    if note:
+        out.append((t_note + 0.25, "tick"))  # the hand-drawn underline
+    if spec.get("doodle"):
+        out.append((t_note + 0.5, "tick"))
+    b = spec.get("big")
+    if b:
+        b = b if isinstance(b, dict) else {"text": str(b)}
+        out.append((float(b.get("at", last_word + 0.25)) + 0.05, "hit"))
+    a = spec.get("also")
+    if a and card:
+        a = a if isinstance(a, dict) else {"file": str(a)}
+        out.append((float(a.get("at", t_note + 0.4)) + 0.15, "whoosh"))
+    if spec.get("sounds") is False:
+        return []
+    return sorted((round(t0 + t, 3), k) for t, k in out if 0 <= t < L)
+
+
 PAGE = (246, 242, 234)  # the page: a flat warm ivory
 CARD = (255, 254, 251)  # cards: a whiter ivory
 

@@ -444,6 +444,9 @@ them (the accent where it does, else ivory or ink); set `"colour"` to choose.
   over footage is set in the page's serif on the footage (`"page": {"full":
   true}`; storyboard `"page_titles": false` keeps the bold title), and it
   shrinks into the next page's card. Give a page scene 2 s or more.
+  Pages bring soft sounds of their own: air as a card slides in, a light pop
+  as the words land, a pencil tick as a note or doodle draws, a soft thud
+  under a big italic (`"sounds": false` on one page, `--no-sfx` for all).
   The page's details: a photo on the card is tilted a little like a print
   (`"angle"` sets the tilt; `"tone": "print"` tones it sepia to sit on the page,
   for an old-photo feel, only when the creator wants that); a

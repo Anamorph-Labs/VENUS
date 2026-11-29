@@ -4,6 +4,7 @@ Each release, newest first, in plain words. `alvenus update --check` reads this 
 so keep the heading shape: `## VERSION (DATE)` and one `-` line per change.
 
 ## Coming in the next release
+- Pages have soft sounds: air as a card slides in, a light pop as the words land, a pencil tick as a note draws, a soft thud under a big word.
 - Music under a long stretch of talking stays at one low, steady level: it no longer jumps up between lines, and it never fades out completely.
 - A photo on a screen, card or pinned panel can grow into the next shot: the camera pushes into it and the cut is invisible (`"grow"`, only on scenes that ask for it).
 - Story films flow instead of reading as a slideshow: one camera carries across the cuts at the same speed and direction, each next shot framed where the eye already is, and the story check warns when a story is mostly stills or jumps between people with nothing linking them.
