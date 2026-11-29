@@ -153,6 +153,9 @@ def load(path: Path, data: dict | None = None) -> dict:
 
         problems += page_.problems(sc, i)
         problems += pinned.problems(sc, i)
+        from . import grow as grow_
+
+        problems += grow_.problems(sc, i, i + 1 >= len(sb.get("scenes") or []))
         if kind == "split" and not (sc.get("left", {}).get("file") and sc.get("right", {}).get("file")):
             problems.append(f"scene {i + 1}: a split scene needs left.file and right.file")
         if kind in ("slam", "date", "scramble") and not str(sc.get("text") or "").strip() and not sc.get("_job"):
@@ -342,6 +345,10 @@ def _scene_video(sc: dict, d: float, w: int, h: int, fps: float, out: Path, k: i
 
     if has_pin(sc) and not is_page(sc):  # screens, cards or keys laid onto a table or wall in the shot
         pin_apply(out, sc, d, w, h, fps)
+    from .grow import apply as grow_apply, has_grow
+
+    if has_grow(sc) and not is_page(sc):  # a photo in the shot grows into the next shot
+        grow_apply(out, sc, d, w, h, fps)
     if motion.has_overlay(sc) and not is_page(sc):  # stamps, strikes and hand-drawn notes, drawn over the scene's picture
         motion.overlay(out, sc, d, w, h, fps)  # (a page draws its own, so they move with its camera)
     from .paper import ff_tools, tools_on
@@ -488,6 +495,13 @@ def _scene_key(sc: dict, d: float, w: int, h: int, fps: float) -> str:
         from .pinned import VERSION as pin_v
 
         keep["_pin_v"] = pin_v
+    if sc.get("grow"):
+        from .grow import VERSION as grow_v
+
+        keep["_grow_v"] = grow_v
+        nxt = (sc.get("_grow_to") or [None])[0]
+        if nxt and Path(nxt).exists():
+            stamps.append((nxt, Path(nxt).stat().st_size, Path(nxt).stat().st_mtime_ns))
     for p in sc.get("pin") or [] if isinstance(sc.get("pin"), list) else []:  # the pinned panels' files as they are now
         f = p.get("file") if isinstance(p, dict) else None
         if f and Path(f).exists():
@@ -569,6 +583,9 @@ def build(sb: dict, out: Path, size: str, fps: float = 30.0) -> list[str]:
     for sc in scenes:
         sc["_howto"] = bool(howto)
     page_notes = page_plan(scenes, sb)  # pages meet with designed moves, never a dissolve
+    from .grow import link as grow_link
+
+    page_notes += grow_link(scenes)  # a picture that grows into the next shot cuts plainly to it
     page_notes += _skip_stray(scenes, fps)
     design = sb.get("design")
     for k, sc in enumerate(scenes):

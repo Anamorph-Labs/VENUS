@@ -4,6 +4,7 @@ Each release, newest first, in plain words. `alvenus update --check` reads this 
 so keep the heading shape: `## VERSION (DATE)` and one `-` line per change.
 
 ## Coming in the next release
+- A photo on a screen, card or pinned panel can grow into the next shot: the camera pushes into it and the cut is invisible (`"grow"`, only on scenes that ask for it).
 - Story films flow instead of reading as a slideshow: one camera carries across the cuts at the same speed and direction, each next shot framed where the eye already is, and the story check warns when a story is mostly stills or jumps between people with nothing linking them.
 - Pin a screen, card or keyboard onto a table or wall in your shot: laid in perspective and lit by the light already there, so it looks printed on it (`"pin"`).
 - A page of cards without its own words no longer shows a stray word.

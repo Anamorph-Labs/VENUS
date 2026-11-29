@@ -47,6 +47,8 @@ def settled(sc: dict, t0: float, t1: float) -> float:
         last = max(last, 1.6)
     at = max(L * 0.8, last)
     end = L - 0.12
+    if isinstance(sc.get("grow"), dict):  # catch it before its picture grows into the next shot
+        end = min(end, float(sc["grow"].get("at", max(0.2, L - 1.2))) - 0.05)
     if sc.get("_exit"):  # a page whose words leave before the next page: catch it before they go
         end = L - 0.45
     return t0 + max(0.0, min(at, end))

@@ -410,6 +410,14 @@ the story needs them, one or two a minute, not as decoration.
   `appear` glow, fade or none, `out` when it leaves, `from` where a clip starts.
   Look at the shot before placing it. The camera must be still: a pinned panel
   does not follow a moving shot.
+- **A picture that grows into the next shot** (clip or image scene, only where
+  you ask): `"grow": {"box": [0.30, 0.25, 0.40, 0.30]}` (x, y, w, h, 0 to 1 of the
+  frame) or `"grow": {"pin": 0, "box": [0, 0, 1, 1]}` (a part of the scene's first
+  pinned panel). Near the end (`"at"`, default 1.2 s before it) the camera pushes
+  into the photo on the screen, card or panel and turns square to it; the next
+  scene's picture shows through and, by the cut, fills the frame, so the cut is
+  invisible. The next scene should open on that same picture. Look at the frame
+  to place the box.
 - **Music muffled, then opening up**: `"music_open": 6.2` (or `{"at": 6.2,
   "over": 0.8, "from": 0}`): the music sounds far away, as if through a wall,
   and opens out fully at that moment. Put the moment on the turn or the reveal.
