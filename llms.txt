@@ -15,6 +15,7 @@ Venus is made by Anamorph Labs (https://anamorphlabs.com). It is free to use for
 - **Finds shots in your footage:** ask "someone laughing" and it returns the matching moments with times and pictures, using a free local model.
 - **Hands off to pro editors:** every cut comes with a timeline for Premiere Pro and DaVinci Resolve (XML, EDL), media linked and unused takes kept.
 - **Styles:** explainers with animated numbers and charts, talking heads, documentary, travel, archive and sepia film, trailers, video essays, quotes, maps and lower thirds, in 16:9, 9:16, 1:1 and 4:5.
+- **Thumbnails:** three thumbnail options from the video's strongest frame, in the creator's brand, each checked at the size people see it in a feed.
 - **Private and local:** everything runs on the creator's own computer with FFmpeg and small open models (Whisper for speech, CLIP for footage search). Nothing is uploaded.
 
 ## How it works with your AI

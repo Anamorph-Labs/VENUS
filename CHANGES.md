@@ -4,6 +4,7 @@ Each release, newest first, in plain words. `alvenus update --check` reads this 
 so keep the heading shape: `## VERSION (DATE)` and one `-` line per change.
 
 ## Coming in the next release
+- `alvenus thumbnail` designs three thumbnail options from a video or picture (the subject large, a collage, a poster, a versus or a giant word behind the subject) in your brand, and checks each at the size people see it in a feed.
 - Narration is calm by default: the AI guide asks for a calm, natural read at a good pace whenever it writes a voice script or directions, with a ready direction in `alvenus about --json` (`voice_direction`); emotion and drama only when the creator asks.
 - Venus waits for a clear ask: `alvenus storyboard` lays out nothing until the brief lists the references (each read shot by shot) or "none", the AI's understanding said back to the creator, and the creator's own yes to it.
 - `alvenus about` lists what this Venus can do and can't, and the AI guide now opens with what Venus is and how an AI should speak for it: check before promising, do only what was asked, and say plainly whose step a mistake was.

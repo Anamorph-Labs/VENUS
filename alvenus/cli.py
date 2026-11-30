@@ -1615,6 +1615,9 @@ START = """Venus: a free video agent on your own computer, driven by your own AI
 Every command: alvenus -h. Your AI can drive all of it: see AGENTS.md."""
 
 
+LAYOUTS_T = ("face", "collage", "poster", "versus", "behind")
+
+
 def main(argv: list[str] | None = None) -> None:
     from .community import load_addons
 
@@ -2108,6 +2111,31 @@ def main(argv: list[str] | None = None) -> None:
     from .update import add_parser as add_update
 
     add_update(sub)
+
+    tn = sub.add_parser("thumbnail", help="three thumbnails in the brand from the video's strongest frame (or a picture), each checked at phone size")
+    tn.add_argument("source", help="the video (its strongest frame of the subject is found) or a picture")
+    tn.add_argument("--words", required=True, help='the few words on the thumbnail (4 or fewer read best); *marked* words get the accent: "LUCK *is hard work*"')
+    tn.add_argument("--small", default="", help="an optional small line (a kicker, a channel name)")
+    tn.add_argument("--title", default="", help="the video's title, so the words can add to it instead of repeating it")
+    tn.add_argument("--layout", default="auto", help=f"up to three of {', '.join(LAYOUTS_T)} (comma-separated), or auto")
+    tn.add_argument("--versus", default="", help='two sides for the versus layout: "$2 billion|$0.00"')
+    tn.add_argument("--behind", default="", help="the giant word or number behind the subject, for the behind layout")
+    tn.add_argument("--at", type=float, help="use the frame at this second instead of finding the strongest one")
+    tn.add_argument("--aspect", default="16:9", help="16:9 (YouTube), 9:16 (Shorts, Reels covers), 4:5 or 1:1")
+    tn.add_argument("--accent", help="accent colour #RRGGBB (default: the brand kit's)")
+    tn.add_argument("--no-brand", action="store_true", help="don't use the saved brand kit")
+    tn.add_argument("--cutout", default="auto", help="how to lift the subject: auto (person), person, object, plain, or none")
+    tn.add_argument("--out", required=True, help="thumb.jpg: writes thumb-A.jpg, -B, -C, thumb.sheet.jpg and thumb.thumb.md")
+
+    def run_thumbnail(a):
+        from . import brand, thumbnail
+
+        need_ffmpeg()
+        kit = None if a.no_brand else brand.load()
+        thumbnail.make(Path(a.source), Path(a.out), a.words, small=a.small, title=a.title, layout=a.layout,
+                       versus=a.versus, behind=a.behind, aspect=a.aspect, kit=kit, accent=a.accent, at=a.at, cut=a.cutout)
+
+    tn.set_defaults(func=run_thumbnail)
 
     ab = sub.add_parser("about", help="what this Venus can do and can't, for your AI to check before it promises anything")
     ab.add_argument("--json", action="store_true", help="the same as JSON")

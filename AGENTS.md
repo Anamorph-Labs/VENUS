@@ -787,6 +787,36 @@ To find a shot in their footage by what is in it, ask it:
 picture of them (it looks at every clip once with a free local model, then answers
 in a second). Use the result as `--broll LINE=FILE@SECONDS` or a storyboard clip.
 
+### Thumbnails (`alvenus thumbnail`)
+
+A thumbnail is the first thing a viewer sees, at the size of a stamp. Make it
+only once the creator wants one, and agree the idea first: ask which video it is
+for, its title, and for thumbnails they admire (read each one and say what you
+take from it). Then:
+
+- **One subject, one idea.** The strongest frame of one person or thing, and
+  four words or fewer. Words and title work as a pair: the words add what the
+  title doesn't say (the number, the stakes, the question), never the title again.
+  Only words, numbers and names the creator gave you or the video says.
+- `alvenus thumbnail video.mp4 --words "He saved *5,000* children" --small
+  "The Good Maharaja" --title "THEIR TITLE" --out thumb.jpg` finds the sharpest,
+  well-lit frame with the subject large (`--at SECONDS` to choose it yourself, or
+  give a picture), lifts the subject off its background, and draws three options
+  in the brand kit: `face` (the subject large, bold words), `collage` (a cut-out
+  print on paper and newsprint), `poster` (calm serif words, a black and white
+  subject), plus `versus` (`--versus "$2 billion|$0.00"`) and `behind`
+  (`--behind "LUCK"`: a giant word behind the subject). `*marked*` words get the
+  accent. `--aspect 9:16` for Shorts and Reels covers.
+- **Checked at feed size.** Each option is measured as it shows in a feed (168 px
+  across): type too small to read is fixed by giving the words more room; words a
+  colour doesn't read on are switched or given a block; more than four words, words
+  that repeat the title, words in the bottom-right corner (where YouTube shows the
+  length) and a subject too small to read are noted. These are measurements of size
+  and contrast, not taste: look at every option yourself.
+- Show the creator `thumb.sheet.jpg` (each option full size and at feed size) with
+  one line on which you would pick and why. YouTube's *Test & compare* (in YouTube
+  Studio) can test all three on real viewers; suggest it, and let them upload.
+
 ## 8. Music edits (`alvenus montage`)
 
 For reels, trailers, travel and event edits: a folder of clips cut to a song.
