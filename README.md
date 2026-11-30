@@ -85,7 +85,8 @@ match, with times and a picture of them, using a free model on your computer.
 
 Thumbnails: `alvenus thumbnail video.mp4 --words "He saved *5,000* children" --out thumb.jpg`
 finds the strongest frame, lifts the subject and designs three options in your
-brand, each checked at the size people see it in a feed.
+brand, each checked at the size people see it in a feed. Give it thumbnails you
+like (`--learn refs/ --as my-style`) and it learns their style.
 
 Phone footage works as it comes: sideways-stored portrait video, HEVC `.mov`,
 60 fps and variable frame rate.

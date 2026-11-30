@@ -2112,28 +2112,74 @@ def main(argv: list[str] | None = None) -> None:
 
     add_update(sub)
 
-    tn = sub.add_parser("thumbnail", help="three thumbnails in the brand from the video's strongest frame (or a picture), each checked at phone size")
-    tn.add_argument("source", help="the video (its strongest frame of the subject is found) or a picture")
-    tn.add_argument("--words", required=True, help='the few words on the thumbnail (4 or fewer read best); *marked* words get the accent: "LUCK *is hard work*"')
+    tn = sub.add_parser("thumbnail", help="three thumbnail options from the video's strongest frame (or a picture), in the brand, each checked at phone size; learns thumbnail styles from references")
+    tn.add_argument("source", nargs="?", help="the video (its strongest frame of the subject is found) or a picture")
+    tn.add_argument("--words", help='the few words on the thumbnail (4 or fewer read best); *marked* words get the accent: "LUCK *is hard work*"')
     tn.add_argument("--small", default="", help="an optional small line (a kicker, a channel name)")
     tn.add_argument("--title", default="", help="the video's title, so the words can add to it instead of repeating it")
+    tn.add_argument("--style", help="up to three thumbnail styles (comma-separated): ready ones (--list-styles) or one learned with --learn")
+    tn.add_argument("--kind", help="the kind of video, to pick ready styles that suit it when there are no references: "
+                    "documentary, history, story, essay, news, explainer, how-to, tech, travel, vlog, music")
+    tn.add_argument("--design", default="", help='change any setting on every option: "subject=left, background=dark, type=serif" '
+                    "(--list-styles shows every setting)")
     tn.add_argument("--layout", default="auto", help=f"up to three of {', '.join(LAYOUTS_T)} (comma-separated), or auto")
     tn.add_argument("--versus", default="", help='two sides for the versus layout: "$2 billion|$0.00"')
     tn.add_argument("--behind", default="", help="the giant word or number behind the subject, for the behind layout")
     tn.add_argument("--at", type=float, help="use the frame at this second instead of finding the strongest one")
     tn.add_argument("--aspect", default="16:9", help="16:9 (YouTube), 9:16 (Shorts, Reels covers), 4:5 or 1:1")
     tn.add_argument("--accent", help="accent colour #RRGGBB (default: the brand kit's)")
+    tn.add_argument("--font", help="the font for the words of this thumbnail: a font file, or the name of an installed font "
+                    "(default: the brand kit's heading font where it fits, else Venus's own)")
     tn.add_argument("--no-brand", action="store_true", help="don't use the saved brand kit")
     tn.add_argument("--cutout", default="auto", help="how to lift the subject: auto (person), person, object, plain, or none")
-    tn.add_argument("--out", required=True, help="thumb.jpg: writes thumb-A.jpg, -B, -C, thumb.sheet.jpg and thumb.thumb.md")
+    tn.add_argument("--out", help="thumb.jpg: writes thumb-A.jpg, -B, -C, thumb.sheet.jpg and thumb.thumb.md")
+    tn.add_argument("--learn", nargs="+", metavar="REF", help="learn a thumbnail style from reference thumbnails "
+                    "(pictures or a folder of them); give it a name with --as")
+    tn.add_argument("--as", dest="as_style", metavar="NAME", help="with --learn: the name to save the style as")
+    tn.add_argument("--list-styles", action="store_true", help="the ready and learned thumbnail styles, and every design setting")
 
     def run_thumbnail(a):
-        from . import brand, thumbnail
+        from . import brand, thumbnail, thumbstyle
 
+        if a.list_styles:
+            print("Ready thumbnail styles:")
+            for n, (d, why, _r) in thumbstyle.BUILTIN.items():
+                print(f"  {n:18} {why}")
+            own = thumbstyle.names()[len(thumbstyle.BUILTIN):]
+            if own:
+                print("Learned: " + ", ".join(own))
+            print("\nDesign settings (--design \"setting=value, ...\"):")
+            for k, (ch, dv, hl) in thumbnail.DESIGN.items():
+                rng = f"{ch[0]:g} to {ch[1]:g}" if isinstance(ch[0], float) else ("true or false" if isinstance(ch[0], bool) else " | ".join(ch))
+                print(f"  {k:11} {rng}  (default {dv}): {hl}")
+            print("\nWhen there are no references, --kind picks three styles that suit the video: "
+                  + ", ".join(thumbstyle.BY_KIND))
+            return
+        if a.learn:
+            if not a.as_style:
+                raise SystemExit("--learn needs --as NAME, the name to save the style as")
+            style, path, rep = thumbstyle.learn([Path(x) for x in a.learn], a.as_style, cut=a.cutout)
+            first = Path(a.learn[0])
+            where = first if first.is_dir() else first.parent
+            md = where / f"{a.as_style}.thumbstyle.md"
+            md.write_text(rep, encoding="utf-8")
+            sh = thumbstyle.sheet(style, where / f"{a.as_style}.thumbstyle.jpg")
+            print(f"learned {len(style['variants'])} design{'s' if len(style['variants']) != 1 else ''} from "
+                  f"{len(style['measured'])} references; saved as {path}")
+            for k, v in enumerate(style["variants"], 1):
+                print(f"  {k}. {v['why']}")
+            print(f"what was measured: {md}; each reference with its measurements: {sh} (look at it, and correct any "
+                  "setting with --design)")
+            print(f"use it: alvenus thumbnail VIDEO --words \"...\" --style {a.as_style} --out thumb.jpg")
+            return
+        if not (a.source and a.words and a.out):
+            raise SystemExit("alvenus thumbnail needs a video or picture, --words and --out "
+                             "(or --learn refs/ --as NAME, or --list-styles)")
         need_ffmpeg()
         kit = None if a.no_brand else brand.load()
         thumbnail.make(Path(a.source), Path(a.out), a.words, small=a.small, title=a.title, layout=a.layout,
-                       versus=a.versus, behind=a.behind, aspect=a.aspect, kit=kit, accent=a.accent, at=a.at, cut=a.cutout)
+                       versus=a.versus, behind=a.behind, aspect=a.aspect, kit=kit, accent=a.accent, at=a.at, cut=a.cutout,
+                       style=a.style, kind=a.kind, design_over=thumbnail.parse_design(a.design), font=a.font)
 
     tn.set_defaults(func=run_thumbnail)
 

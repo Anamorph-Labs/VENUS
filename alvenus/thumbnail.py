@@ -48,7 +48,9 @@ FONT_FILES = {
     "serif": _HERE / "studio_fonts" / "Newsreader-normal.woff2",
     "italic": _HERE / "studio_fonts" / "Newsreader-italic.woff2",
     "small": _HERE / "fonts" / "Inter-SemiBold.otf",
+    "classic": _HERE / "fonts" / "LibreBaskerville-Regular.ttf",
 }
+MAIN_TYPES = ("heavy", "sans", "serif", "classic")
 
 
 # --- words ----------------------------------------------------------------------
@@ -112,16 +114,83 @@ def colours(kit: dict | None, accent: str | None = None) -> dict:
     return c
 
 
-def fonts(kit: dict | None) -> dict:
+def _font_file(v) -> str | None:
+    """A font file from a path, or from the name of a font installed on this computer."""
+    if not v:
+        return None
+    p = Path(str(v)).expanduser()
+    if p.exists():
+        return str(p)
+    try:
+        r = subprocess.run(["fc-match", "-f", "%{file}", str(v)], capture_output=True, text=True, timeout=10)  # nosec B603 B607
+        got = r.stdout.strip()
+        if got and Path(got).exists() and str(v).lower().replace(" ", "")[:5] in Path(got).name.lower().replace("-", ""):
+            return got
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+def weight(path: str) -> float:
+    """How heavy a font is: the share of ink in a set word (about 0.2 regular, 0.35+ black)."""
+    from PIL import Image, ImageDraw
+
+    try:
+        fnt = _font(path, 120)
+    except OSError:
+        return 0.0
+    im = Image.new("L", (900, 200), 0)
+    d = ImageDraw.Draw(im)
+    d.text((10, 20), "HAMBURG", font=fnt, fill=255)
+    bb = im.getbbox()
+    if not bb:
+        return 0.0
+    a = np.asarray(im.crop(bb)) > 128
+    return float(a.mean())
+
+
+HEAVY = 0.5  # a font at least this heavy (Inter Bold 0.52, Big Shoulders 0.57; regular weights 0.25-0.35) can carry the big bold words
+
+
+def fonts(kit: dict | None, main: str | None = None, notes: list | None = None) -> dict:
+    """Venus's fonts, with the creator's in their place: the kit's heading font for
+    the serif words (and for the big bold words when it is heavy enough, or when
+    the kit names a "display" font), the body font for the small line, and `main`
+    (a font file or installed name) for the words of this thumbnail."""
     f = {k: str(v) for k, v in FONT_FILES.items()}
+    notes = notes if notes is not None else []
     kf = (kit or {}).get("fonts") or {}
-    if kf.get("heading") and Path(kf["heading"]).exists():
-        f["serif"] = kf["heading"]
-        it = Path(kf["heading"]).with_name(Path(kf["heading"]).name.replace("normal", "italic").replace("Regular", "Italic"))
-        if it.exists() and it != Path(kf["heading"]):
-            f["italic"] = str(it)
-    if kf.get("body") and Path(kf["body"]).exists():
-        f["small"] = kf["body"]
+    head = _font_file(kf.get("heading"))
+    if kf.get("heading") and not head:
+        notes.append(f"heading font \"{kf['heading']}\" isn't on this computer, so Venus's own is used")
+    if head:
+        f["serif"] = f["classic"] = head
+        hp = Path(head)
+        for a, b in (("normal", "italic"), ("Regular", "Italic"), ("-Roman", "-Italic")):
+            it = hp.with_name(hp.name.replace(a, b))
+            if it != hp and it.exists():
+                f["italic"] = str(it)
+                break
+        else:
+            if "Newsreader" not in hp.name:  # no italic of their own: their font upright, set apart by colour
+                f["italic"] = head
+        if weight(head) >= HEAVY:
+            f["heavy"] = f["sans"] = head
+        else:
+            notes.append(f"the big bold words use Venus's own bold type: the kit's heading font ({hp.stem}) is light "
+                         "for them. A \"display\" font in the kit, or --font, sets them in a font of the creator's")
+    disp = _font_file(kf.get("display"))
+    if disp:
+        f["heavy"] = f["sans"] = disp
+    body = _font_file(kf.get("body"))
+    if body:
+        f["small"] = body
+    if main:
+        mf = _font_file(main)
+        if not mf:
+            raise SystemExit(f"--font {main}: no such font file, and no installed font by that name")
+        for k in MAIN_TYPES:
+            f[k] = mf
     return f
 
 
@@ -376,8 +445,18 @@ class Canvas:
                     pad = size * 0.08
                     self.block((wbox[0] - pad, wbox[1] - pad, wbox[2] + pad, wbox[3] + pad), self.c["accent"])
                     fill = self._readable_on(self.c["accent"])
+                elif acc and accent_style == "underline":
+                    t_ = size * 0.09
+                    self.block((wbox[0], wbox[3] + t_ * 0.5, wbox[2], wbox[3] + t_ * 1.5), self.c["accent"])
                 elif acc:
                     fill = self.c["accent"]
+                    bg = self._behind(wbox)
+                    if contrast(rgb(fill), bg) < MIN_CONTRAST:  # the accent colour doesn't read here: put it on a block
+                        pad = size * 0.08
+                        self.block((wbox[0] - pad, wbox[1] - pad, wbox[2] + pad, wbox[3] + pad), self.c["accent"])
+                        fill = self._readable_on(self.c["accent"])
+                        self.notes.append(f"'{w}' went on an accent block: the accent colour read at "
+                                          f"{contrast(rgb(self.c['accent']), bg):.1f}:1 on what is behind it")
                 else:
                     bg = self._behind(wbox)
                     if contrast(rgb(fill), bg) < MIN_CONTRAST:  # the words must read on whatever is behind them
@@ -439,6 +518,22 @@ class Canvas:
         self.texts.append({"role": "small", "cap_px": size * 0.7, "box": (x0, y, x, y + size), "size": size})
 
 
+def _rows_k(words: list[tuple[str, bool]], k: int) -> list[list[tuple[str, bool]]]:
+    """Words in exactly k rows of about the same length (fewer when there are fewer words)."""
+    k = max(1, min(k, len(words)))
+    total = sum(len(w) for w, _ in words) + len(words) - 1
+    rows, cur = [], []
+    for i, w in enumerate(words):
+        cur.append(w)
+        left_words, left_rows = len(words) - i - 1, k - len(rows) - 1
+        if left_rows > 0 and (sum(len(x) for x, _ in cur) + len(cur) - 1 >= total / k * 0.8 or left_words == left_rows):
+            rows.append(cur)
+            cur = []
+    if cur:
+        rows.append(cur)
+    return rows
+
+
 def rows_of(words: list[tuple[str, bool]], max_rows: int = 3) -> list[list[tuple[str, bool]]]:
     """Break words into balanced rows (no row of one short joining word)."""
     n = len(words)
@@ -495,107 +590,363 @@ def head_x(lay) -> float:
     return float(xs.mean() / a.shape[1]) if len(xs) else 0.5
 
 
-def _right_subject(cv: Canvas, img, mask, scale: float, bw: bool, sticker=0, xc=0.70, head=1.0):
+# --- a design is a set of settings ------------------------------------------------------
+#
+# Every thumbnail is drawn from one design: where the subject stands and how big,
+# what is behind it, how the photo is treated, where the words sit and in which
+# type. The layouts are starting designs; any setting can be changed, mixed or
+# learned from the creator's own reference thumbnails (thumbstyle.py).
+
+DESIGN = {
+    "background": (("photo", "frame", "paper", "flat", "dark", "accent"), "paper",
+                   "photo: the frame blurred and dimmed; frame: the picture itself, darkened behind the words; "
+                   "paper, flat (the kit's background), dark (the kit's text colour) or accent"),
+    "texture": (("none", "newsprint", "grain", "grid"), "none", "a faint texture over the background"),
+    "subject": (("right", "left", "center", "none"), "right", "where the subject stands"),
+    "size": ((0.4, 1.3), 0.95, "how tall the subject is, as a share of the height"),
+    "close": ((0.45, 1.0), 1.0, "1 shows the whole subject; less cuts to the head and shoulders"),
+    "photo": (("colour", "bw", "warm"), "colour", "how the subject's photo is treated"),
+    "edge": (("none", "sticker", "print"), "none", "sticker: a white cut-out edge; print: a bordered photo print"),
+    "shape": (("none", "block", "circle"), "none", "an accent shape behind the subject"),
+    "words": (("side", "top", "bottom", "band", "center"), "side",
+              "where the words sit (side: beside the subject; band: a dark band across the foot)"),
+    "type": (("heavy", "sans", "serif", "classic"), "heavy",
+             "heavy (tall condensed), sans (wide black), serif (the heading font, italic accent), classic (book serif)"),
+    "caps": ((True, False), True, "words in capitals"),
+    "accent": (("block", "colour", "underline"), "block", "how *marked* words are set apart"),
+    "ink": (("auto", "light", "dark", "accent"), "auto", "the words' colour (auto: whatever reads on what is behind)"),
+    "kicker": (("spaced", "rule", "none"), "spaced", "how the small line is set"),
+    "rule": ((True, False), False, "a short line under the words"),
+    "fill": ((0.4, 1.0), 1.0, "how much of their space the words may fill (less: more air)"),
+    "tilt": ((-8.0, 8.0), 0.0, "tilt of a print, in degrees"),
+}
+
+PRESETS = {
+    "face": {"background": "photo", "subject": "right", "size": 1.0, "close": 0.72, "photo": "colour",
+             "words": "side", "type": "heavy", "accent": "block", "ink": "light", "kicker": "spaced"},
+    "collage": {"background": "paper", "texture": "newsprint", "subject": "right", "size": 0.96, "photo": "bw",
+                "edge": "sticker", "shape": "block", "words": "side", "type": "heavy", "accent": "block",
+                "ink": "dark", "kicker": "rule"},
+    "poster": {"background": "paper", "subject": "right", "size": 0.9, "photo": "bw", "words": "side",
+               "type": "serif", "caps": False, "accent": "colour", "ink": "dark", "kicker": "spaced",
+               "rule": True, "fill": 0.55},
+}
+
+
+def design(base: dict | None = None, over: dict | None = None) -> dict:
+    """A full design: the defaults, then `base`, then `over`, each value checked."""
+    d = {k: v[1] for k, v in DESIGN.items()}
+    for src in (base or {}), (over or {}):
+        for k, v in src.items():
+            if k.startswith("_") or k in ("name", "why", "layout"):
+                continue
+            if k not in DESIGN:
+                import difflib
+
+                near = difflib.get_close_matches(k, DESIGN, 1)
+                raise SystemExit(f"design setting '{k}' isn't one Venus has" + (f" (did you mean '{near[0]}'?)" if near else "")
+                                 + f"; settings: {', '.join(DESIGN)}")
+            choices, _, _ = DESIGN[k]
+            if isinstance(choices[0], bool):
+                v = v if isinstance(v, bool) else str(v).lower() in ("1", "true", "yes", "on")
+            elif isinstance(choices[0], float):
+                try:
+                    v = min(max(float(v), choices[0]), choices[1])
+                except (TypeError, ValueError):
+                    raise SystemExit(f"design setting {k}={v}: a number from {choices[0]:g} to {choices[1]:g}")
+            elif v not in choices:
+                raise SystemExit(f"design setting {k}={v}: choose from {', '.join(choices)}")
+            d[k] = v
+    return d
+
+
+def parse_design(text: str) -> dict:
+    """'background=paper, subject=left' -> {'background': 'paper', 'subject': 'left'}."""
+    out = {}
+    for part in re.split(r"[,;]", text or ""):
+        if part.strip():
+            k, _, v = part.partition("=")
+            if not v:
+                raise SystemExit(f"--design {part.strip()}: write it as setting=value (for example subject=left)")
+            out[k.strip()] = v.strip()
+    return out
+
+
+def _hex(c) -> str:
+    return "#%02x%02x%02x" % tuple(c)
+
+
+def _ground(d: dict, img, c: dict, w: int, h: int, words_right: bool):
+    """The background, and the colour the words will mostly sit on."""
+    from PIL import Image
+
+    bg = d["background"]
+    if bg == "photo":
+        base = _bg_from_frame(img, w, h)
+    elif bg == "frame":
+        base = _frame_ground(img, w, h, words_right, d["photo"])
+    elif bg == "paper":
+        base = paper(w, h, c["background"])
+    else:
+        base = Image.new("RGB", (w, h), rgb({"flat": c["background"], "dark": c["text"], "accent": c["accent"]}[bg]))
+    base = base.convert("RGBA")
+    tex = d["texture"]
+    dark = _lum(np.asarray(base.convert("RGB")).reshape(-1, 3).mean(axis=0)) < 0.35
+    if tex == "newsprint":
+        base.alpha_composite(newsprint(w, h, "#FFFFFF" if dark else c["text"]))
+    elif tex == "grain":
+        rng = np.random.default_rng(7)
+        n = (rng.normal(0, 9, (h, w, 1))).astype(np.float32)
+        arr = np.clip(np.asarray(base.convert("RGB")).astype(np.float32) + n, 0, 255).astype(np.uint8)
+        base = Image.fromarray(arr).convert("RGBA")
+    elif tex == "grid":
+        from PIL import ImageDraw
+
+        lay = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        g = ImageDraw.Draw(lay)
+        step = max(24, w // 32)
+        col = (255, 255, 255, 26) if dark else rgb(c["text"]) + (22,)
+        for x in range(0, w, step):
+            g.line([(x, 0), (x, h)], fill=col, width=1)
+        for y in range(0, h, step):
+            g.line([(0, y), (w, y)], fill=col, width=1)
+        base.alpha_composite(lay)
+    return base
+
+
+def _frame_ground(img, w: int, h: int, words_right: bool, photo: str):
+    """The picture itself, filling the frame, darkened toward the words' side."""
+    from PIL import Image
+
+    src = Image.fromarray(img)
+    if photo == "bw":
+        src = grey(src)
+    elif photo == "warm":
+        src = _warm(src)
+    s = max(w / src.width, h / src.height)
+    src = src.resize((round(src.width * s), round(src.height * s)), Image.LANCZOS)
+    x, y = (src.width - w) // 2, (src.height - h) // 2
+    arr = np.asarray(src.crop((x, y, x + w, y + h))).astype(np.float32)
+    if h > w:  # tall: darker at the top, where the words go
+        ramp = np.clip(1 - np.linspace(1, 0, h) * 1.25, 0.28, 1)[:, None]
+        arr *= ramp[..., None]
+    else:
+        xs = np.linspace(0, 1, w)
+        ramp = np.clip(0.28 + (xs if not words_right else 1 - xs) * 1.3, 0.28, 1)[None, :]
+        arr *= ramp[..., None]
+    return Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8))
+
+
+def _warm(im):
+    g = np.asarray(grey(im)).astype(np.float32)[..., 0] / 255
+    tone = np.stack([g * 1.0 + 0.04, g * 0.9 + 0.03, g * 0.74 + 0.02], -1)
+    from PIL import Image
+
+    return Image.fromarray(np.clip(tone * 255, 0, 255).astype(np.uint8))
+
+
+def _subject(cv: "Canvas", img, mask, d: dict, room: float):
+    """Place the subject; return its box (or None)."""
+    from PIL import Image
+
     w, h = cv.size
+    side = d["subject"]
+    if side == "none" or d["background"] == "frame":
+        return None
     vertical = h > w
-    lay, cut = subject_layer(img, mask, round(h * (scale if not vertical else scale * 0.58)), bw=bw, sticker=sticker, head=head)
-    if vertical:  # tall: the subject fills the lower part, its head near the middle; a wide one runs off the sides
-        x, y = w * 0.55 - head_x(lay) * lay.width if cut else (w - lay.width) / 2, h - lay.height
+    scale = max(0.3, d["size"] - 0.2 * room)
+    if not vertical and (d["words"] == "top" or (d["words"] == "side" and side == "center")):
+        scale = min(scale, 0.62)  # the words have the top: the subject stays below them
+    pic = img
+    if d["photo"] == "warm":
+        pic = np.asarray(_warm(Image.fromarray(img)))
+    use_mask = None if d["edge"] == "print" else mask
+    sticker = max(6, h // 110) if d["edge"] == "sticker" else 0
+    lay, cut = subject_layer(pic, use_mask, round(h * (scale if not vertical else scale * 0.58)),
+                             bw=d["photo"] == "bw", sticker=sticker, head=d["close"] if use_mask is not None else 1.0)
+    xc = {"right": 0.70 + 0.07 * room, "left": 0.30 - 0.07 * room, "center": 0.5}[side]
+    if not cut:
+        lay = _cap_width(lay, w * (0.56 if not vertical else 0.86))
+        lay = lay.rotate(d["tilt"] or (-2.5 if side != "center" else 0), resample=3, expand=True)
+        x = w * xc - lay.width / 2
+        x = min(max(x, w * 0.02), w * 0.98 - lay.width)
+        y = (h - lay.height) / 2 if not vertical else h - lay.height - h * 0.04
+        if d["words"] == "top" or (d["words"] == "side" and side == "center"):
+            y = h - lay.height - h * 0.03  # the words have the top
+        elif d["words"] in ("bottom", "band"):
+            y = h * 0.04
+    elif vertical:
+        x = w * (0.55 if side != "left" else 0.45) - head_x(lay) * lay.width
         if lay.width < w:
             x = min(max(x, 0), w - lay.width)
-    elif cut:
-        # the head (the top of the subject) lands at xc; a wide subject (a person
-        # with a dog) runs off an edge rather than shrinking to nothing
-        hx = head_x(lay)
-        x = w * xc - hx * lay.width
-        x = min(x, w - lay.width * 0.55) if lay.width < w * 0.6 else x
         y = h - lay.height
     else:
-        lay = _cap_width(lay, w * 0.56)
-        x = min(w - lay.width * 0.92, max(w * 0.42, w * xc - lay.width / 2))
-        y = (h - lay.height) / 2
-    if not cut:
-        lay = lay.rotate(-2.5, resample=3, expand=True)
+        # the head lands at xc; a wide subject (a person with a dog) runs off the
+        # near edge rather than shrinking to nothing
+        x = w * xc - head_x(lay) * lay.width
+        if lay.width < w * 0.6:
+            x = min(x, w - lay.width * 0.55) if side == "right" else max(x, -lay.width * 0.45)
+        y = h - lay.height
+    if d["shape"] != "none":
+        _shape(cv, d["shape"], (x, y, x + lay.width, y + lay.height), side)
     cv.paste(lay, (x, y))
-    return (x, y, x + lay.width, y + lay.height), cut
+    return (x, y, x + lay.width, y + lay.height)
 
 
-def _word_box(cv: Canvas, subj_box, side="left", top=0.10, bottom=0.84):
+def _shape(cv: "Canvas", kind: str, box, side: str):
+    from PIL import Image, ImageDraw
+
     w, h = cv.size
-    if h > w:  # tall: words over the top part, subject below
-        return (w * 0.07, h * 0.06, w * 0.93, h * 0.42)
-    right = min(subj_box[0] + (subj_box[2] - subj_box[0]) * 0.12, w * 0.62)
-    return (w * 0.055, h * top, max(w * 0.46, right), h * bottom)
-
-
-def layout_face(img, mask, words, c, f, small="", room=0, **_):
-    w, h = SIZE
-    cv = Canvas(_bg_from_frame(img, w, h), c, f)
-    sb, cut = _right_subject(cv, img, mask, 1.0 - 0.2 * room, bw=False, xc=0.70 + 0.07 * room, head=0.72)
-    box = _word_box(cv, sb)
-    cv.words(rows_of(words), "heavy", box, accent_style="block", colour="#FFFFFF")
-    if small:
-        cv.small(small, (box[0], h * 0.05 if h <= w else h * 0.02), max(18, h // 34), colour="#FFFFFF")
-    return cv
-
-
-def layout_collage(img, mask, words, c, f, small="", room=0, **_):
-    w, h = SIZE
-    base = paper(w, h, c["background"])
-    cv = Canvas(base, c, f)
-    cv.img.alpha_composite(newsprint(w, h, c["text"]))
-    vertical = h > w
-    # an accent block the subject stands on, off-centre like a torn poster
-    if vertical:
-        cv.block((w * 0.12, h * 0.48, w * 0.88, h * 0.95), c["accent"])
+    x0, y0, x1, y1 = box
+    if h > w:
+        r = (w * 0.12, h * 0.48, w * 0.88, h * 0.95)
+    elif side == "right":
+        r = (max(w * 0.5, x0 + (x1 - x0) * 0.1), h * 0.10, min(w * 0.9, max(x1 - (x1 - x0) * 0.08, w * 0.86)), h)
+    elif side == "left":
+        r = (max(w * 0.1, min(x0 + (x1 - x0) * 0.08, w * 0.14)), h * 0.10, min(w * 0.5, x1 - (x1 - x0) * 0.1), h)
     else:
-        cv.block((w * 0.52, h * 0.10, w * 0.86, h * 1.0), c["accent"])
-    sb, cut = _right_subject(cv, img, mask, 0.96 - 0.2 * room, bw=True, sticker=max(6, h // 110), xc=0.69 + 0.07 * room)
-    box = _word_box(cv, sb, top=0.14, bottom=0.86)
-    cv.words(rows_of(words), "heavy", box, accent_style="block")
-    cv.block((box[0], h * 0.09 if not vertical else h * 0.045, box[0] + w * 0.08, (h * 0.09 if not vertical else h * 0.045) + h * 0.012),
-             c["text"])
-    if small:
-        cv.small(small, (box[0] + w * 0.095, h * 0.075 if not vertical else h * 0.035), max(18, h // 36))
-    return cv
+        r = (w * 0.3, h * 0.12, w * 0.7, h)
+    if kind == "block":
+        cv.block(r, cv.c["accent"])
+    else:
+        cx, cy = (r[0] + r[2]) / 2, y0 + (y1 - y0) * 0.38
+        rad = min(r[2] - r[0], h * 0.8) * 0.5
+        lay = Image.new("RGBA", cv.size, (0, 0, 0, 0))
+        ImageDraw.Draw(lay).ellipse((cx - rad, cy - rad, cx + rad, cy + rad), fill=rgb(cv.c["accent"]) + (255,))
+        cv.img.alpha_composite(lay)
 
 
-def layout_poster(img, mask, words, c, f, small="", room=0, **_):
+def _words_box(cv: "Canvas", d: dict, sb, words_right: bool):
+    w, h = cv.size
+    where = d["words"]
+    if h > w and where == "side":
+        where = "top"
+    if where == "side" and d["subject"] == "center" and d["background"] != "frame":
+        where = "top"
+    if where == "side":
+        if words_right:  # the mirror of the left-hand words
+            left = min(w * 0.54, max(sb[2] - (sb[2] - sb[0]) * 0.12, w * 0.38)) if sb else w * 0.5
+            box = (left, h * 0.10, w * 0.945, h * 0.80)
+        else:
+            right = max(w * 0.46, min(sb[0] + (sb[2] - sb[0]) * 0.12, w * 0.62)) if sb else w * 0.5
+            box = (w * 0.055, h * 0.10, right, h * 0.84)
+    elif where == "top":
+        box = (w * 0.07, h * 0.06, w * 0.93, h * (0.42 if h > w else 0.36))
+    elif where == "bottom":
+        box = (w * 0.06, h * (0.66 if h > w else 0.60), w * (0.94 if h > w else 0.78), h * 0.93)
+    elif where == "band":
+        box = (w * 0.05, h * 0.855, w * (0.76 if w > h else 0.95), h * 0.975)
+    else:
+        box = (w * 0.08, h * 0.22, w * 0.92, h * 0.78)
+    f = d["fill"]
+    if f < 1.0 and where != "band":  # more air: the words keep to the middle of their space
+        x0, y0, x1, y1 = box
+        nh = (y1 - y0) * f
+        y0 = y0 + ((y1 - y0) - nh) * (0.5 if where != "top" else 0.25)
+        box = (x0, y0, x0 + (x1 - x0) * max(f, 0.8), y0 + nh)
+    return box, where
+
+
+def compose(img, mask, words, c, f, small="", d: dict | None = None, room: float = 0, **_) -> "Canvas":
+    """Draw one thumbnail from a design (see DESIGN)."""
+    d = d or design()
     w, h = SIZE
-    cv = Canvas(paper(w, h, c["background"]), c, f)
-    vertical = h > w
-    sb, cut = _right_subject(cv, img, mask, (0.9 if not vertical else 0.95) - 0.2 * room, bw=True, xc=0.74 + 0.06 * room)
-    box = (w * 0.07, h * 0.30, min(w * 0.60, sb[0] + w * 0.05), h * 0.80) if not vertical else (w * 0.08, h * 0.12, w * 0.92, h * 0.40)
-    u = cv.words(rows_of(words, 3), "serif", box, accent_font="italic", accent_style="colour", caps=False, leading=1.02)
+    words_right = d["subject"] == "left"
+    if d["background"] == "frame" and mask is not None:  # the picture is the ground: words go where the subject isn't
+        ys, xs = np.nonzero(mask > 0.5)
+        words_right = bool(len(xs)) and xs.mean() / mask.shape[1] < 0.5
+    cv = Canvas(_ground(d, img, c, w, h, words_right), c, f)
+    sb = _subject(cv, img, mask, d, room)
+    box, where = _words_box(cv, d, sb, words_right)
+    if where == "band":
+        cv.block((0, h * 0.83, w, h), c["text"], 235)
+    under = (box[0] + 1, box[1] + 1, box[2] - 1, box[3] - 1)
+    ground = _hex(cv._behind(under)) if where != "band" else c["text"]
+    ink = {"light": "#FFFFFF", "dark": c["text"], "accent": c["accent"]}.get(d["ink"]) or cv._readable_on(ground)
+    if d["ink"] in ("light", "dark") and contrast(rgb(ink), rgb(ground)) < MIN_CONTRAST:
+        ink = cv._readable_on(ground)  # the asked colour would not read here; Canvas.words notes per word
+    if where == "band":
+        ink = cv._readable_on(c["text"])
+    serif = d["type"] in ("serif", "classic")
+    align = "center" if where == "center" or (where in ("top", "bottom") and d["subject"] == "center") else "left"
+    if where == "side" and words_right:
+        align = "left"
+    rows = rows_of(words, 3) if where != "band" else [words]
+    if room and where != "band" and len(rows) < 3 and len(words) >= 3:  # the fix pass: one more row, bigger words
+        rows = _rows_k(words, len(rows) + 1)
+    u = cv.words(rows, d["type"], box,
+                 accent_font="italic" if d["type"] == "serif" else None, accent_style=d["accent"], colour=ink,
+                 caps=d["caps"], leading=(1.02 if serif else 0.92) + (0.16 if d["accent"] == "underline" else 0), align=align)
     if small:
-        cv.small(small, (box[0], box[1] - h * 0.07), max(16, h // 40), spacing=0.32)
-    ry = (u[3] if u else box[3]) + h * 0.045  # a short rule just under the words
-    cv.block((box[0], ry, box[0] + w * 0.10, ry + max(2, h // 300)), c["text"])
+        ks = max(16, h // (40 if serif else 34))
+        ky = max(h * 0.02, box[1] - h * (0.07 if serif else 0.055)) if where not in ("top",) else h * 0.02 + (0 if h > w else h * 0.01)
+        if where in ("bottom", "band"):
+            ky = h * 0.05
+        kx = box[0] if align == "left" else w / 2
+        kcol = ink if where != "band" else cv._readable_on(_hex(cv._behind((kx, ky, kx + w * 0.3, ky + ks))))
+        if d["kicker"] == "rule" and align == "left":
+            cv.block((kx, ky + ks * 0.2, kx + w * 0.08, ky + ks * 0.2 + h * 0.012), kcol)
+            cv.small(small, (kx + w * 0.095, ky), ks, colour=kcol)
+        elif d["kicker"] != "none":
+            cv.small(small, (kx, ky), ks, colour=kcol, spacing=0.32 if serif else 0.18, anchor="la" if align == "left" else "ma")
+    if d["rule"] and u and where not in ("band",):
+        ry = u[3] + h * 0.045
+        rx = u[0] if align == "left" else w / 2 - w * 0.05
+        cv.block((rx, ry, rx + w * 0.10, ry + max(2, h // 300)), ink)
     return cv
 
 
-def layout_versus(img, mask, words, c, f, small="", versus="", **_):
+
+
+PRESETS["versus"] = {"background": "paper", "photo": "colour", "type": "sans", "caps": False, "words": "band"}
+PRESETS["behind"] = {"background": "paper", "photo": "bw", "type": "heavy", "words": "band"}
+
+
+def _ink_on(cv: "Canvas", box) -> str:
+    return cv._readable_on(_hex(cv._behind(box)))
+
+
+def layout_versus(img, mask, words, c, f, small="", versus="", d=None, **_):
+    d = d or design(PRESETS["versus"])
     w, h = SIZE
     a, _, b = (versus or "").partition("|")
-    cv = Canvas(paper(w, h, c["background"]), c, f)
-    cv.block((w / 2 - max(2, w // 600), 0, w / 2 + max(2, w // 600), h), c["text"], 60)
-    lay, cut = subject_layer(img, mask, round(h * 0.72), bw=False)
+    if d["background"] == "frame":
+        d = dict(d, background="photo")  # the numbers need a calm ground
+    cv = Canvas(_ground(d, img, c, w, h, False), c, f)
+    line = _ink_on(cv, (w * 0.45, 0, w * 0.55, h))
+    cv.block((w / 2 - max(2, w // 600), 0, w / 2 + max(2, w // 600), h), line, 60)
+    pic = np.asarray(_warm(Image_from(img))) if d["photo"] == "warm" else img
+    lay, cut = subject_layer(pic, mask, round(h * 0.72), bw=d["photo"] == "bw")
     lay = _cap_width(lay, w * 0.46)
     cv.paste(lay, ((w - lay.width) / 2, h - lay.height))
-    cv.words([[(a.strip(), False)]], "sans", (w * 0.04, h * 0.06, w * 0.44, h * 0.30), caps=False)
-    cv.words([[(b.strip(), True)]], "sans", (w * 0.56, h * 0.06, w * 0.96, h * 0.30), align="right", accent_style="colour", caps=False)
+    tk = d["type"] if d["type"] != "serif" else "serif"
+    cv.words([[(a.strip(), False)]], tk, (w * 0.04, h * 0.06, w * 0.44, h * 0.30), caps=False,
+             colour=_ink_on(cv, (w * 0.04, h * 0.06, w * 0.44, h * 0.30)))
+    cv.words([[(b.strip(), True)]], tk, (w * 0.56, h * 0.06, w * 0.96, h * 0.30), align="right", accent_style="colour", caps=False)
     if words:  # a band across the foot, over everything, like a lower banner
         cv.block((0, h * 0.83, w, h), c["text"], 235)
-        cv.words([words], "heavy", (w * 0.05, h * 0.855, w * 0.76, h * 0.975), colour=c["background"])
+        cv.words([words], "heavy" if d["type"] in ("heavy", "sans") else d["type"], (w * 0.05, h * 0.855, w * 0.76, h * 0.975),
+                 colour=cv._readable_on(c["text"]), caps=d["caps"] or d["type"] == "heavy")
     return cv
 
 
-def layout_behind(img, mask, words, c, f, small="", behind="", **_):
+def Image_from(img):
+    from PIL import Image
+
+    return Image.fromarray(img)
+
+
+def layout_behind(img, mask, words, c, f, small="", behind="", d=None, **_):
+    d = d or design(PRESETS["behind"])
     w, h = SIZE
-    cv = Canvas(paper(w, h, c["background"]), c, f)
+    if d["background"] == "frame":
+        d = dict(d, background="photo")
+    cv = Canvas(_ground(d, img, c, w, h, False), c, f)
     big = behind or (words[0][0] if words else "")
-    cv.words([[(big, False)]], "heavy", (w * 0.03, h * 0.04, w * 0.97, h * 0.80), align="center", colour=c["accent"], role="behind")
-    lay, cut = subject_layer(img, mask, round(h * (0.74 if w > h else 0.62)), bw=True)
+    cv.words([[(big, False)]], d["type"], (w * 0.03, h * 0.04, w * 0.97, h * 0.80), align="center", colour=c["accent"],
+             role="behind", caps=d["caps"])
+    pic = np.asarray(_warm(Image_from(img))) if d["photo"] == "warm" else img
+    lay, cut = subject_layer(pic, mask, round(h * (0.74 if w > h else 0.62)), bw=d["photo"] == "bw")
     lay = _cap_width(lay, w * 0.62)
     # stand a little right of centre, so the big word keeps its first characters whole
     x = min(w - lay.width * 0.85, w * 0.60 - head_x(lay) * lay.width)
@@ -603,11 +954,11 @@ def layout_behind(img, mask, words, c, f, small="", behind="", **_):
     rest = [x for x in words if x[0] != big]
     if rest:  # a band across the foot, over everything, like a lower banner
         cv.block((0, h * 0.83, w, h), c["text"], 235)
-        cv.words([rest], "heavy", (w * 0.05, h * 0.855, w * 0.76, h * 0.975), colour=c["background"])
+        cv.words([rest], d["type"], (w * 0.05, h * 0.855, w * 0.76, h * 0.975), colour=cv._readable_on(c["text"]),
+                 caps=d["caps"], accent_font="italic" if d["type"] == "serif" else None)
     return cv
 
 
-DRAW = {"face": layout_face, "collage": layout_collage, "poster": layout_poster, "versus": layout_versus, "behind": layout_behind}
 SIZE = SIZES["16:9"]
 
 
@@ -671,16 +1022,26 @@ def choose_layouts(asked: str | None, has_mask: bool, versus: str, behind: str) 
 
 def make(src: Path, out: Path, words: str, small: str = "", title: str = "", layout: str | None = None,
          versus: str = "", behind: str = "", aspect: str = "16:9", kit: dict | None = None, accent: str | None = None,
-         at: float | None = None, cut: str = "auto", say=print) -> dict:
+         at: float | None = None, cut: str = "auto", style: str | None = None, kind: str | None = None,
+         design_over: dict | None = None, font: str | None = None, say=print) -> dict:
+    """Three thumbnail options. Which designs: --layout names, else --style (ready or
+    learned), else the ready styles that suit the kind of video, ordered by what the
+    creator picked before. --design settings apply on top of every option."""
     global SIZE
     from PIL import Image
+
+    from . import thumbstyle
 
     if aspect not in SIZES:
         raise SystemExit(f"--aspect {aspect}: choose from {', '.join(SIZES)}")
     if versus and "|" not in versus:
         raise SystemExit('--versus needs two sides: "$2 billion|$0.00"')
+    if kind and kind not in thumbstyle.BY_KIND:
+        raise SystemExit(f"--kind {kind}: choose from {', '.join(thumbstyle.BY_KIND)}")
+    design(None, design_over)  # check the settings before any work
     SIZE = SIZES[aspect]
-    c, f = colours(kit, accent), fonts(kit)
+    fnotes: list[str] = []
+    c, f = colours(kit, accent), fonts(kit, font, fnotes)
     src = Path(src)
     if is_image(src):
         img = np.asarray(Image.open(src).convert("RGB"))
@@ -696,35 +1057,60 @@ def make(src: Path, out: Path, words: str, small: str = "", title: str = "", lay
     if mask is not None:
         share = float((mask > 0.5).mean())
     ws = parse_words(words)
-    lays = choose_layouts(layout, mask is not None, versus, behind)
+    if layout and layout != "auto":
+        recipe = {"face": "compose", "collage": "compose", "poster": "compose", "versus": "versus", "behind": "behind"}
+        opts = [{"label": n, "recipe": recipe[n], "design": PRESETS[n], "why": ""}
+                for n in choose_layouts(layout, mask is not None, versus, behind)]
+    else:
+        from . import taste
+
+        opts = thumbstyle.options(style, kind, mask is not None, versus, behind, taste_score=taste.score)
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
     results = []
-    for i, name in enumerate(lays):
+    for i, o in enumerate(opts):
         tag = "ABC"[i]
-        cv = DRAW[name](img, mask, ws, c, f, small=small, versus=versus, behind=behind)
+        d = design(o["design"], design_over)
+        cc = dict(c)
+        if o.get("colours") and not kit and not accent:  # a learned style's colours, only when there is no brand kit
+            cc.update({k: v for k, v in o["colours"].items() if v})
+
+        def draw(room=0):
+            if o["recipe"] == "versus":
+                return layout_versus(img, mask, ws, cc, f, small=small, versus=versus, d=d)
+            if o["recipe"] == "behind":
+                return layout_behind(img, mask, ws, cc, f, small=small, behind=behind, d=d)
+            return compose(img, mask, ws, cc, f, small=small, d=d, room=room)
+
+        cv = draw()
         probs, notes = check(cv, words, title, share)
-        if name == "behind" and mask is None:
+        if o["recipe"] == "behind" and mask is None:
             notes.append("no-cutout: no subject could be lifted from this picture, so nothing stands in front of the "
                          "big word; another layout or a clearer picture of the subject will read better")
+        if o["recipe"] == "versus" and not versus:
+            notes.append("no-versus: this design needs two sides (--versus \"$2 billion|$0.00\"), only from the creator")
         fixed = []
-        if probs and name in ("face", "collage", "poster") and SIZE[0] > SIZE[1]:
+        if probs and o["recipe"] == "compose" and SIZE[0] > SIZE[1]:
             # fix: give the words more of the frame (the subject moves over)
-            cv2 = DRAW[name](img, mask, ws, c, f, small=small, versus=versus, behind=behind, room=1)
+            cv2 = draw(room=1)
             p2, _ = check(cv2, words, title, share)
             if len(p2) < len(probs):
                 cv, fixed, probs = cv2, probs, p2
         p = out.with_name(f"{out.stem}-{tag}{out.suffix or '.jpg'}")
         cv.img.convert("RGB").save(p, quality=92)
-        results.append({"option": tag, "layout": name, "file": str(p), "problems": probs, "notes": notes + cv.notes,
-                        "fixed": fixed})
+        results.append({"option": tag, "layout": o["label"], "file": str(p), "problems": probs,
+                        "notes": notes + cv.notes, "fixed": fixed, "why": o.get("why", ""),
+                        "design": {k: v for k, v in d.items()}})
     sheet = write_sheet(results, out.with_name(f"{out.stem}.sheet.jpg"))
-    md = write_notes(results, out.with_name(f"{out.stem}.thumb.md"), picked, mask is not None, words, title, c)
+    md = write_notes(results, out.with_name(f"{out.stem}.thumb.md"), picked, mask is not None, words, title, c, fnotes)
     say(f"made {len(results)} thumbnail{'' if len(results) == 1 else 's'} from {picked}")
+    for n in fnotes:
+        say(f"  fonts: {n}")
     for r in results:
         flag = "; ".join(r["problems"] + r["notes"]) or "reads at feed size"
-        say(f"  {r['option']}  {r['layout']:8} {r['file']}  ({flag})")
+        say(f"  {r['option']}  {r['layout']:18} {r['file']}  ({flag})")
     say(f"show the creator {sheet} (each at full size and at feed size); notes in {md}")
+    say("when they pick one: alvenus taste pick thumbnail:STYLE (so the next thumbnails start from their taste)")
     return {"options": results, "sheet": str(sheet), "notes": str(md), "picked": picked, "cut_out": mask is not None}
 
 
@@ -754,14 +1140,19 @@ def write_sheet(results, path: Path) -> Path:
     return path
 
 
-def write_notes(results, path: Path, picked: str, cut: bool, words: str, title: str, c: dict) -> Path:
+def write_notes(results, path: Path, picked: str, cut: bool, words: str, title: str, c: dict, fnotes=()) -> Path:
     lines = ["# Thumbnails", "", f"- Picture: {picked}.",
              f"- Subject: {'lifted off its background (cut-out model, a measurement: check the edges)' if cut else 'not lifted (no clear subject or no model): shown as a print'}.",
              f"- Words: \"{words}\" ({word_count(words)} words)" + (f"; title: \"{title}\"" if title else "") + ".",
-             f"- Colours: background {c['background']}, text {c['text']}, accent {c['accent']}.", ""]
+             f"- Colours: background {c['background']}, text {c['text']}, accent {c['accent']}."]
+    lines += [f"- Fonts: {n}." for n in fnotes] + [""]
     for r in results:
         lines.append(f"## {r['option']}: {r['layout']}")
         lines.append(f"File: {r['file']}")
+        if r.get("why"):
+            lines.append(f"Why this design: {r['why']}.")
+        if r.get("design"):
+            lines.append("Settings (change any with --design): " + ", ".join(f"{k}={v}" for k, v in r["design"].items()))
         for p in r["fixed"]:
             lines.append(f"- fixed: {p}")
         for p in r["problems"]:

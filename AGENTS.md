@@ -801,12 +801,37 @@ take from it). Then:
 - `alvenus thumbnail video.mp4 --words "He saved *5,000* children" --small
   "The Good Maharaja" --title "THEIR TITLE" --out thumb.jpg` finds the sharpest,
   well-lit frame with the subject large (`--at SECONDS` to choose it yourself, or
-  give a picture), lifts the subject off its background, and draws three options
-  in the brand kit: `face` (the subject large, bold words), `collage` (a cut-out
-  print on paper and newsprint), `poster` (calm serif words, a black and white
-  subject), plus `versus` (`--versus "$2 billion|$0.00"`) and `behind`
-  (`--behind "LUCK"`: a giant word behind the subject). `*marked*` words get the
-  accent. `--aspect 9:16` for Shorts and Reels covers.
+  give a picture), lifts the subject off its background, and draws three
+  different options in the brand kit. `*marked*` words get the accent.
+  `--aspect 9:16` for Shorts and Reels covers.
+- **Nothing is fixed to one look.** Every option is a design of 17 settings
+  (where the subject stands and how big, the background, black and white or
+  colour, a cut-out edge or a print, an accent shape, where the words sit, the
+  type, capitals, the accent, the words' colour, air). `--design "subject=left,
+  background=dark, type=serif"` changes any of them on every option;
+  `alvenus thumbnail --list-styles` lists the settings and the ready styles.
+- **With references** (the best start): `alvenus thumbnail --learn refs/ --as
+  their-style` measures each thumbnail they like (subject side, size and
+  closeness, colour or black and white, a white cut-out edge, the background,
+  where the words sit and their colour, the palette) and keeps up to three
+  designs that recur; then `--style their-style`. It writes
+  `their-style.thumbstyle.md` and a sheet with every reference and what was
+  measured on it: look at it and correct what is wrong with `--design`. The kind
+  of type is not measured (a picture model's guess is shown, not used): look at
+  the references and set `type=heavy|sans|serif|classic` yourself. Nothing from
+  the references is copied; their colours are used only when there is no brand kit.
+- **Without references**: ask how it should feel, in their words, and turn that
+  into `--style` (ready ones: bold-face, editorial-collage, quiet-poster,
+  cinematic, newspaper, archive, spotlight, clean-grid, big-number with
+  `--versus "$2 billion|$0.00"`, giant-word with `--behind "LUCK"`) or into
+  `--design` settings. `--kind documentary|history|story|essay|news|explainer|
+  how-to|tech|travel|vlog|music` picks three ready styles that suit the video.
+  The three options always differ, so the creator chooses by looking.
+- **Their taste carries over.** When they pick one, record it: `alvenus taste pick
+  thumbnail:STYLE` (the style named on the sheet); next time their picks come first.
+- **Fonts**: their kit's heading font sets the serif words, and the bold words too
+  when it is heavy enough (or the kit names a `"display"` font); `--font FILE`
+  sets one thumbnail's words. The notes say when Venus's own bold was used, and why.
 - **Checked at feed size.** Each option is measured as it shows in a feed (168 px
   across): type too small to read is fixed by giving the words more room; words a
   colour doesn't read on are switched or given a block; more than four words, words
