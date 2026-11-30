@@ -1608,6 +1608,7 @@ START = """Venus: a free video agent on your own computer, driven by your own AI
 
   alvenus cut --script S --takes CLIPS --out cut.mp4     your script + your takes -> the best cut
   alvenus make --template explainer idea.json            a starter storyboard to fill in
+  alvenus about                  what Venus can do and can't
   alvenus doctor                 check that everything is ready
   alvenus update --check         is there a new version?
 
@@ -2107,6 +2108,16 @@ def main(argv: list[str] | None = None) -> None:
     from .update import add_parser as add_update
 
     add_update(sub)
+
+    ab = sub.add_parser("about", help="what this Venus can do and can't, for your AI to check before it promises anything")
+    ab.add_argument("--json", action="store_true", help="the same as JSON")
+
+    def run_about(a):
+        from . import about
+
+        about.run(a, sub)
+
+    ab.set_defaults(func=run_about)
 
     d = sub.add_parser("doctor", help="check that FFmpeg, Python packages and models are ready")
     d.set_defaults(func=cmd_doctor)

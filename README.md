@@ -27,6 +27,8 @@ Free and private: everything runs on your computer. No account, no API keys, no 
 2. Run the installer: `bash install.sh` on macOS or Linux, `powershell -ExecutionPolicy Bypass -File install.ps1` on Windows. It checks Python 3.10+, adds FFmpeg if it is missing, keeps Venus in its own folder and downloads the free models once.
 3. Open your language model (Claude Code, Codex or any coding assistant) in the Venus folder and tell it the video you want: *"Make a 30-second explainer about why we dream"*, or *"Cut my takes in ~/Desktop/shoot with this script"*. It takes it from there ([AGENTS.md](AGENTS.md) is its guide, and [CRAFT.md](CRAFT.md) teaches it to read a cut like an editor). It shows you the storyboard first and makes nothing until you say yes.
 
+**What Venus doesn't do.** It doesn't make AI pictures, AI video, voices or music: it uses yours, draws its own pictures and makes its own sound effects. It doesn't write the words (your language model does, with you), and it never downloads media, uploads or posts anything.
+
 Your language model checks for new versions at the start of each session, and `alvenus update` installs one with a backup that comes back on its own if anything goes wrong. What changed: [CHANGES.md](CHANGES.md).
 
 Venus is started by Anamorph Labs and grows with the people who use it: see

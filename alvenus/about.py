@@ -1,0 +1,84 @@
+"""What this Venus can do, and what it can't, for the AI that drives it.
+
+`alvenus about` is the answer an AI checks before it promises the creator
+anything. The commands are read from this Venus itself, so the list is never
+out of date; the rest is written plainly so the AI can say it in its own words.
+"""
+
+from __future__ import annotations
+
+import json
+
+from . import __version__
+
+MAKES = [
+    ("a talking-head cut", "a script and takes of someone saying it", "alvenus cut"),
+    ("a music edit", "a folder of clips and a song", "alvenus montage"),
+    ("a video built scene by scene", "an idea, plus their clips or images (or none)", "alvenus make"),
+]
+
+STRENGTHS = [
+    "Tells a story: lays an idea out by a story recipe (hook, steps, turn, payoff) and checks the story before anything is made.",
+    "Hears every take with a local speech model, picks the best one per line and says why.",
+    "Cuts clips to a song: every cut on the beat, the strongest moment on the drop.",
+    "Reads reference videos shot by shot and cuts the creator's clips the same way.",
+    "Draws its own pictures (icons, small drawn scenes, charts, maps, designed pages) when there is no footage.",
+    "Uses the creator's brand colours and fonts first, and checks every render against them.",
+    "Shows a storyboard and stills first; makes no video until the creator says yes.",
+    "Runs on the creator's computer: nothing is uploaded.",
+]
+
+# What Venus does not do, each with what to do instead. Keep every line true
+# for the code as it is: an AI repeats these to the creator.
+DOES_NOT = [
+    ("make AI pictures or AI video", "use the creator's own photos and clips, or Venus's drawn pictures (`alvenus picture`, `icon:` and `scene:` in a storyboard)"),
+    ("make a voice or music", "use the creator's own narration and music; Venus makes only sound effects (`alvenus sfx`)"),
+    ("write the words for the creator", "you (the AI) write the scenes with the creator; Venus lays out the recipe and checks the story"),
+    ("download footage, music or pictures from the internet", "ask the creator for their files; they download anything themselves"),
+    ("upload, post or send anything", "the creator posts the finished file; `alvenus suggest` only prints a link they submit themselves"),
+    ("recognise faces or read the words on a screen", "its checks measure detail, brightness, colour and movement; look at the frames yourself"),
+    ("open or change a Premiere Pro or DaVinci Resolve project", "it writes a timeline (.xml, .edl) those apps can import"),
+]
+
+RULES = [
+    "Clarity before anything is made: talk it through with the creator until the ask is clear, ask for references and read each one shot by shot (`alvenus read`), play your understanding back, and start only on their yes.",
+    "Check before you promise: run `alvenus about` and `alvenus COMMAND -h`. If Venus can't do it, tell them plainly, offer the closest thing it can do, and offer `alvenus suggest` to ask for it.",
+    "Do what the creator asked, and only that. If you think something else should change, ask first.",
+    "Say who did what: what Venus measured or chose (its notes and reports) apart from what you chose. Never present your guess as Venus's measurement.",
+    "When something goes wrong, say whose step it was. If it was yours (a wrong setting, a misread request, a picture you picked), say so and fix it. If Venus failed, report its exact message.",
+    "Speak in your own natural voice, not ours: these lines are for you, not a script. Explain and reply the way you naturally would, in your own words and in the creator's language.",
+    "Report only what happened: a video is ready only when Venus printed its path and the file is there.",
+]
+
+PREVIEW = {"studio", "ideas"}  # in preview: not offered to creators yet
+
+
+def commands(sub) -> list[tuple[str, str]]:
+    """Every command this Venus has, with its one-line help, preview ones left out."""
+    return [(x.dest, " ".join((x.help or "").split())) for x in sub._choices_actions if x.dest not in PREVIEW]
+
+
+def facts(sub) -> dict:
+    return {
+        "venus": __version__,
+        "makes": [{"what": w, "from": f, "command": c} for w, f, c in MAKES],
+        "good_at": STRENGTHS,
+        "does_not": [{"what": w, "instead": i} for w, i in DOES_NOT],
+        "commands": [{"name": n, "does": h} for n, h in commands(sub)],
+        "rules_for_your_ai": RULES,
+        "guide": "AGENTS.md (start with its first section), craft: CRAFT.md",
+    }
+
+
+def text(sub) -> str:
+    out = [f"Venus {__version__}: a video editor that tells a story, on the creator's own computer.", "", "It makes:"]
+    out += [f"  {w}, from {f}: {c}" for w, f, c in MAKES]
+    out += ["", "Good at:"] + [f"  - {s}" for s in STRENGTHS]
+    out += ["", "It does not:"] + [f"  - {w}. Instead: {i}." for w, i in DOES_NOT]
+    out += ["", "Commands (details: alvenus COMMAND -h):"] + [f"  {n:13} {h}" for n, h in commands(sub)]
+    out += ["", "For your AI:"] + [f"  - {r}" for r in RULES]
+    return "\n".join(out)
+
+
+def run(a, sub) -> None:
+    print(json.dumps(facts(sub), indent=2) if a.json else text(sub))
