@@ -160,7 +160,7 @@ def start(ident: str) -> dict:
     """The AI filled the brief: check it and lay the scenes out again from it (only while no scene has words)."""
     e = find(ident)
     b = br.read(Path(e["brief"]))
-    probs = br.problems(b)
+    probs = br.problems(b, Path(e["brief"]).parent)
     if probs:
         raise SystemExit("finish the brief first:\n  " + "\n  ".join(probs))
     p = Path(e["nodes"])
@@ -184,7 +184,8 @@ def instructions(e: dict) -> str:
         "Steps:",
         "  1. Fill the brief: audience, point (the ONE thing to remember), mood; fix kind/seconds/aspect/look if the idea says",
         "     otherwise; list every number or name the video will state in facts, each with its source.",
-        "     Ask the creator only what you can't tell. Then: alvenus ideas start " + e["id"],
+        "     Ask the creator what you can't tell, and for references (read each: alvenus read FILE; or \"none\").",
+        "     Say your understanding back to them (playback) and copy their yes (creator_yes). Then: alvenus ideas start " + e["id"],
         f"  2. Write each scene for its beat (its _job says what it must do), one at a time, so the creator watches them appear:",
         f"       alvenus nodes show {p}",
         f"       alvenus nodes set {p} scene1.words.text=\"...\"     (a picture: scene2.picture.file=\"icon:NAME\"; alvenus icons search WORDS)",

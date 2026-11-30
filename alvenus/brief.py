@@ -35,8 +35,12 @@ QUESTIONS: dict[str, str] = {
     "look": "a Venus style pack (alvenus presets), or \"any\" to let the recipe choose",
     "material": "footage folders, photos, a song: paths, or \"none\" for a video made only of designed scenes",
     "facts": "every number, date and name the video may state, each with where it comes from; [] when it states none",
+    "references": "videos the creator points to (\"like this one\"): a list of {\"file\": PATH, \"take\": what you take from it}, each read first with alvenus read; or \"none\" when they have none",
+    "playback": "your understanding said back to the creator in one or two sentences, with the concrete choices (\"a 9:16 reel, calm, about 40 s, opening on the umbrella shot\")",
+    "creator_yes": "the creator's own words agreeing to that playback, copied as they wrote them; nothing is laid out before it",
 }
 REQUIRED = ("idea", "audience", "point", "kind", "seconds", "aspect", "mood")
+CLARITY = ("references", "playback", "creator_yes")  # the line Venus draws: a clear ask before anything is laid out
 
 # One recipe per kind: the beats in order. share = part of the length;
 # forms = the scene types that suit the beat (first is the default).
@@ -129,11 +133,64 @@ def new(idea: str) -> dict:
     b.update({k: "" for k in QUESTIONS if k != "idea"})
     b["facts"] = []
     b["_how_to_fill"] = {k: v for k, v in QUESTIONS.items()}
-    b["_next"] = "Ask the creator what you cannot tell from the idea, fill every field, then: alvenus storyboard BRIEF sb.json"
+    b["_next"] = ("Talk it through with the creator: ask what you cannot tell from the idea, ask for references and read each one "
+                  "(alvenus read), say your understanding back to them, and fill every field with their yes; then: alvenus brief BRIEF")
     return b
 
 
-def problems(b: dict) -> list[str]:
+def _reading(ref: Path, given) -> Path:
+    """Where `alvenus read` left its reading of a reference (beside it, unless the brief says)."""
+    return Path(given) if given else ref.with_name(ref.stem + ".read.json")
+
+
+def clarity(b: dict, where: Path | None = None) -> list[str]:
+    """Is the ask clear? References read, the understanding played back, the creator's yes to it.
+
+    Venus does not rush to an output: the creator's AI talks the video through
+    with them first. These are the traces of that conversation Venus can check."""
+    out = []
+    refs = b.get("references")
+    if refs in (None, "", []):
+        out.append("references: still empty. Ask the creator for videos they'd like it to be like (files on their computer); "
+                   "write \"none\" when they have none")
+    elif isinstance(refs, str) and refs.strip().lower() == "none":
+        pass
+    elif not isinstance(refs, list):
+        out.append("references: a list of {\"file\": PATH, \"take\": what you take from it}, or \"none\"")
+    else:
+        for i, r in enumerate(refs, 1):
+            r = {"file": r} if isinstance(r, str) else r
+            if not isinstance(r, dict) or not r.get("file"):
+                out.append(f"references[{i}]: needs \"file\": the reference video on the creator's computer")
+                continue
+            f = Path(str(r["file"])).expanduser()
+            if not f.is_absolute() and not f.exists() and where:
+                f = Path(where) / f
+            if not f.exists():
+                out.append(f"references[{i}]: can't find {r['file']}; ask the creator for the file (they download it themselves)")
+                continue
+            rd = _reading(f, r.get("reading"))
+            if not rd.exists():
+                out.append(f"references[{i}]: not read yet. Read it shot by shot first: alvenus read {r['file']}, "
+                           f"then look at its sheet ({f.stem}.shots.jpg)")
+            elif rd.stat().st_mtime < f.stat().st_mtime:
+                out.append(f"references[{i}]: {f.name} changed since it was read; read it again: alvenus read {r['file']}")
+            if len(str(r.get("take") or "").split()) < 3:
+                out.append(f"references[{i}]: say what you take from it, in a few words "
+                           f"(\"take\": \"its rhythm and its opening\"), and tell the creator")
+    pb = str(b.get("playback") or "").strip()
+    if not pb:
+        out.append("playback: still empty. Say your understanding back to the creator in one or two sentences, "
+                   "with the concrete choices (shape, feel, length, how it opens), and write it here")
+    elif len(pb.split()) < 8:
+        out.append("playback: too short to check; give the concrete choices (shape, feel, length, how it opens)")
+    if not str(b.get("creator_yes") or "").strip():
+        out.append("creator_yes: still empty. Show the creator your playback and copy their own words agreeing to it. "
+                   "If they are unsure, talk it through with them first; nothing is laid out before their yes")
+    return out
+
+
+def problems(b: dict, where: Path | None = None) -> list[str]:
     """What is still missing or unusable in a brief, in plain words."""
     out = []
     for k in REQUIRED:
@@ -167,7 +224,7 @@ def problems(b: dict) -> list[str]:
             out.append(f"look {b['look']!r}: choose one of {', '.join(PRESETS)} or \"any\"")
     if b.get("kind") == "travel" and str(b.get("material") or "none").strip().lower() in ("", "none"):
         out.append("material: a travel reel is made of the creator's own footage; give the folder of clips")
-    return out
+    return out + clarity(b, where)
 
 
 def read(path: Path) -> dict:

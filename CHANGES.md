@@ -4,6 +4,7 @@ Each release, newest first, in plain words. `alvenus update --check` reads this 
 so keep the heading shape: `## VERSION (DATE)` and one `-` line per change.
 
 ## Coming in the next release
+- Venus waits for a clear ask: `alvenus storyboard` lays out nothing until the brief lists the references (each read shot by shot) or "none", the AI's understanding said back to the creator, and the creator's own yes to it.
 - `alvenus about` lists what this Venus can do and can't, and the AI guide now opens with what Venus is and how an AI should speak for it: check before promising, do only what was asked, and say plainly whose step a mistake was.
 - The story check flags an animation move used twice in one video (the same push-in, pan, reveal or named move such as a map tilt) and suggests moves the video hasn't used yet.
 - Step labels, results and card pills never sit on readable text: each goes where the screen is calm at every moment it shows (zooms and scrolls included), or gets a soft band behind it when there is nowhere calm.

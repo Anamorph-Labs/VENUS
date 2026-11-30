@@ -1101,7 +1101,7 @@ def cmd_brief(a: argparse.Namespace) -> None:
     p = Path(a.file)
     if a.idea is None:  # check a filled brief
         b = brief.read(p)
-        probs = brief.problems(b)
+        probs = brief.problems(b, p.parent)
         if probs:
             raise SystemExit("the brief still needs:\n  " + "\n  ".join(probs))
         print(f"brief ready: a {b['seconds']} s {brief.NAMES[b['kind']]} for {b['audience']}; the point: {b['point']}\n"
@@ -1118,9 +1118,9 @@ def cmd_storyboard(a: argparse.Namespace) -> None:
     from . import brief
 
     b = brief.read(Path(a.brief))
-    probs = brief.problems(b)
+    probs = brief.problems(b, Path(a.brief).parent)
     if probs:
-        raise SystemExit("finish the brief first:\n  " + "\n  ".join(probs))
+        raise SystemExit("the ask isn't clear yet, so nothing is laid out. Finish the brief first:\n  " + "\n  ".join(probs))
     out = Path(a.out)
     if out.exists() and not a.force:
         raise SystemExit(f"{out} already exists; give a new file name (or --force to lay it out again)")

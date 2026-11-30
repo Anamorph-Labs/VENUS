@@ -31,7 +31,9 @@ class IdeasTest(unittest.TestCase):
         with self.assertRaises(SystemExit):  # the brief is not filled yet
             ideas.start(e["id"])
         b = json.loads(Path(e["brief"]).read_text())
-        b.update(audience="people in cold places", point="Warm it and the charge comes back.", mood="curious", seconds=20)
+        b.update(audience="people in cold places", point="Warm it and the charge comes back.", mood="curious", seconds=20,
+                 references="none", playback="A 20 second 9:16 explainer, curious, opening on the dead phone in the snow.",
+                 creator_yes="yes, that's it")
         Path(e["brief"]).write_text(json.dumps(b))
         ideas.start(e["id"])
         sb = nd.to_storyboard(nd.read(p))

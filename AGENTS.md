@@ -21,7 +21,9 @@ Venus failed them. So get these right:
   point, the length, the shape, the feel. Ask for references, read each one
   shot by shot (`alvenus read`) and say what you take from it. If the creator
   is unsure, help them decide first. Then play your understanding back in one
-  or two sentences and start only on their yes.
+  or two sentences and start only on their yes. Venus holds this line too:
+  `alvenus storyboard` lays out nothing until the brief lists the references
+  (each one read) or "none", your playback, and the creator's own yes to it.
 - **Check before you promise.** `alvenus about` lists what this exact version
   can do and can't; `alvenus COMMAND -h` gives every setting. If it isn't
   there, tell them Venus can't do that yet, offer the closest thing it can do, and
@@ -823,6 +825,13 @@ you cannot tell (usually the one point and the length). `point` is the ONE thing
 to remember, one sentence. `facts` lists every number, date and name the video
 may state, each with its source; the story check refuses a number on screen that
 is not there. Never make one up to fill a stat scene: ask, or use another form.
+`references` lists the videos the creator points to, each as `{"file": PATH,
+"take": "what you take from it"}` and read first with `alvenus read` (Venus
+checks the reading is there and newer than the file; `"reading"` names it if you
+wrote it elsewhere), or `"none"`. `playback` is your understanding said back to
+them in one or two sentences with the concrete choices; `creator_yes` is their
+own words agreeing to it, copied as written. Never fill `creator_yes` yourself:
+if they are unsure, talk it through until they decide.
 
 **The recipe.** `alvenus storyboard` lays out one scene per beat for the kind
 (`explainer`, `travel`, `story`, `list`, `ad`), with its length and its job
