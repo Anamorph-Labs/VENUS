@@ -822,6 +822,13 @@ weak (`off-brand`). The same shot used again within 8 seconds is weak
 (`repeat-shot`): use an unused clip of the same look, or mark a deliberate
 callback `"repeat_ok": true`. After the render, the self-review also compares the
 shots themselves and flags two that look the same close together.
+**No animation move twice** in one video (`repeat-move`, weak): two scenes given
+the same move (the same explicit `"push"` in or out, `"move"`, reveal
+`"transition"`, `"alive"`, `"scan_lift"`, `"grow"`, `"card"` from full, or the
+same named `"animation"` such as `"map tilt"` for a move you made another way)
+read as a template. The check names moves the video hasn't used yet; give the
+scene one of those, or mark a deliberate callback `"move_ok": true`. The gentle
+drift every picture gets by default is not counted.
 
 **A film, not a slideshow.** A story told in pictures needs a thread the
 viewer can follow and shots that carry into each other. The check flags a

@@ -136,6 +136,56 @@ def _norm_num(s: str) -> str:
         return s
 
 
+REVEALS = {"bloom", "cloud", "tear", "tiles", "circle", "trail", "whip", "zoom", "glitch", "ink", "leak", "flash", "slide", "wipe"}
+# (name in the notes, the storyboard setting that makes it): moves a scene can be given instead of a repeat
+MOVES = [("push-in", '"push": 0.08'), ("pull-out", '"push": -0.06'), ("pan left", '"move": "left"'),
+         ("pan right", '"move": "right"'), ("rise", '"move": "up"'), ("descend", '"move": "down"'),
+         ("scan and lift", '"scan_lift"'), ("grow into the next shot", '"grow"'), ("card from full", '"card": {"from_full": true}'),
+         ("depth (3D drift)", '"alive": ["depth"]'), ("reveal: tear", '"transition": "tear"'),
+         ("reveal: tiles", '"transition": "tiles"'), ("reveal: bloom", '"transition": "bloom"'),
+         ("reveal: circle", '"transition": "circle"'), ("reveal: light trail", '"transition": "trail"')]
+
+
+def moves_of(sc: dict) -> list[str]:
+    """The animation moves a scene was given on purpose: an explicit push or
+    camera move, a reveal of its own, a living still, a scan and lift, a card
+    from full, a grow, or a named "animation" ("map tilt"). The gentle default
+    drift every picture gets is not a move."""
+    out = []
+    if "push" in sc:
+        try:
+            p = float(sc["push"])
+        except (TypeError, ValueError):
+            p = 0.0
+        if abs(p) >= 0.02:
+            out.append("push-in" if p > 0 else "pull-out")
+    mv = str(sc.get("move") or "").lower()
+    if mv in ("in", "out"):
+        out.append("push-in" if mv == "in" else "pull-out")
+    elif mv in ("left", "right", "up", "down"):
+        out.append({"left": "pan left", "right": "pan right", "up": "rise", "down": "descend"}[mv])
+    tr = str(sc.get("transition") or "").lower()
+    if tr in REVEALS:
+        out.append("reveal: light trail" if tr == "trail" else f"reveal: {tr}")
+    for a in sc.get("alive") or [] if isinstance(sc.get("alive"), list) else []:
+        out.append("depth (3D drift)" if a == "depth" else f"alive: {a}")
+    if sc.get("scan_lift"):
+        out.append("scan and lift")
+    if sc.get("grow"):
+        out.append("grow into the next shot")
+    if isinstance(sc.get("card"), dict) and sc["card"].get("from_full"):
+        out.append("card from full")
+    for a in sc.get("animation") if isinstance(sc.get("animation"), list) else [sc.get("animation")] if sc.get("animation") else []:
+        out.append(str(a).strip().lower())
+    return list(dict.fromkeys(out))
+
+
+def spare_moves(scenes: list[dict], also: str = "") -> list[str]:
+    """Moves no scene in the video uses yet, as the setting that makes each."""
+    used = {m for sc in scenes for m in moves_of(sc)} | {also}
+    return [f"{name} ({how})" for name, how in MOVES if name not in used]
+
+
 def check(sb: dict, learn: bool = True) -> list[Finding]:
     """Read the storyboard the way a good editor does (CRAFT.md). With learn, notes this
     creator has set aside again and again are quieted (taste.py); facts never are."""
@@ -529,6 +579,17 @@ def craft(sb: dict, scenes: list[dict], add) -> None:
                 add("repeat-shot", "weak", i + 1, f"the same shot as scene {j + 1}, {at[i] - at[j]:.0f} s earlier",
                     "use another clip, or another part of this one; if it is a deliberate callback, add \"repeat_ok\": true")
                 break
+
+    # no animation move twice: two scenes that make the same chosen move feel like a template
+    seen: dict[str, int] = {}
+    for i, sc in enumerate(scenes, 1):
+        for mv in moves_of(sc):
+            if mv in seen and not sc.get("move_ok"):
+                add("repeat-move", "weak", i, f"the same move as scene {seen[mv]} ({mv})",
+                    f"give it a move this video hasn't used yet: {', '.join(spare_moves(scenes, mv)[:3])}; "
+                    "if the repeat is deliberate (a callback), add \"move_ok\": true")
+            else:
+                seen.setdefault(mv, i)
 
     # how-tos: the real place, the real path, other ways kept apart
     if kind == "how-to" or sb.get("how_to"):
