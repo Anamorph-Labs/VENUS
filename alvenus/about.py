@@ -22,7 +22,7 @@ STRENGTHS = [
     "Hears every take with a local speech model, picks the best one per line and says why.",
     "Cuts clips to a song: every cut on the beat, the strongest moment on the drop.",
     "Reads reference videos shot by shot and cuts the creator's clips the same way.",
-    "Designs thumbnails: three different options from the video's strongest frame, in the brand, each checked at feed size; learns a thumbnail style from the creator's references (`alvenus thumbnail`).",
+    "Designs thumbnails from a brief the creator answered (what the video is, where it's posted, the feeling, words, picture, their design taste, references): three options in the brand, each checked at feed size, with the reason for every choice; learns a thumbnail style from the creator's references (`alvenus thumbnail --new-brief`, then `--brief`).",
     "Draws its own pictures (icons, small drawn scenes, charts, maps, designed pages) when there is no footage.",
     "Uses the creator's brand colours and fonts first, and checks every render against them.",
     "Waits for a clear ask: lays out nothing until the references are read and the creator has agreed to what their AI understood.",

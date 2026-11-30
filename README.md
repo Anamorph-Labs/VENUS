@@ -83,10 +83,14 @@ shot above yours before anything is rendered.
 Ask your footage: `alvenus find "someone laughing" clips/` finds the moments that
 match, with times and a picture of them, using a free model on your computer.
 
-Thumbnails: `alvenus thumbnail video.mp4 --words "He saved *5,000* children" --out thumb.jpg`
-finds the strongest frame, lifts the subject and designs three options in your
-brand, each checked at the size people see it in a feed. Give it thumbnails you
-like (`--learn refs/ --as my-style`) and it learns their style.
+Thumbnails: Venus asks before it designs. Your AI goes through a short thumbnail
+brief with you (`alvenus thumbnail --new-brief thumb.brief.json video.mp4`): what
+the video is, where it's posted, the feeling, the words, the picture, your taste
+in design and thumbnails you like. Once you agree, `alvenus thumbnail --brief
+thumb.brief.json --out thumb.jpg` designs three options from your answers, in your
+brand, each checked at the size people see it in a feed, and says which answer led
+to each choice. Give it thumbnails you like (`--learn refs/ --as my-style`) and it
+learns their style.
 
 Phone footage works as it comes: sideways-stored portrait video, HEVC `.mov`,
 60 fps and variable frame rate.

@@ -633,6 +633,15 @@ PRESETS = {
 }
 
 
+def fitted(d: dict, fit: dict | None) -> dict:
+    """Keep a design inside what the creator allowed: {setting: [allowed values]}; a value
+    outside them becomes the first allowed one (a dark style stays as dark as it is)."""
+    for k, allowed in (fit or {}).items():
+        if allowed and d.get(k) not in allowed:
+            d[k] = allowed[0]
+    return d
+
+
 def design(base: dict | None = None, over: dict | None = None) -> dict:
     """A full design: the defaults, then `base`, then `over`, each value checked."""
     d = {k: v[1] for k, v in DESIGN.items()}
@@ -1023,7 +1032,8 @@ def choose_layouts(asked: str | None, has_mask: bool, versus: str, behind: str) 
 def make(src: Path, out: Path, words: str, small: str = "", title: str = "", layout: str | None = None,
          versus: str = "", behind: str = "", aspect: str = "16:9", kit: dict | None = None, accent: str | None = None,
          at: float | None = None, cut: str = "auto", style: str | None = None, kind: str | None = None,
-         design_over: dict | None = None, font: str | None = None, say=print) -> dict:
+         design_over: dict | None = None, font: str | None = None, brief_why: list[str] | None = None,
+         fit: dict | None = None, say=print) -> dict:
     """Three thumbnail options. Which designs: --layout names, else --style (ready or
     learned), else the ready styles that suit the kind of video, ordered by what the
     creator picked before. --design settings apply on top of every option."""
@@ -1070,7 +1080,7 @@ def make(src: Path, out: Path, words: str, small: str = "", title: str = "", lay
     results = []
     for i, o in enumerate(opts):
         tag = "ABC"[i]
-        d = design(o["design"], design_over)
+        d = fitted(design(o["design"], design_over), fit)
         cc = dict(c)
         if o.get("colours") and not kit and not accent:  # a learned style's colours, only when there is no brand kit
             cc.update({k: v for k, v in o["colours"].items() if v})
@@ -1101,8 +1111,11 @@ def make(src: Path, out: Path, words: str, small: str = "", title: str = "", lay
         results.append({"option": tag, "layout": o["label"], "file": str(p), "problems": probs,
                         "notes": notes + cv.notes, "fixed": fixed, "why": o.get("why", ""),
                         "design": {k: v for k, v in d.items()}})
+    if not any(r["design"].get("type") in ("heavy", "sans") for r in results):  # no big bold words drawn
+        fnotes = [n for n in fnotes if "big bold words" not in n]
     sheet = write_sheet(results, out.with_name(f"{out.stem}.sheet.jpg"))
-    md = write_notes(results, out.with_name(f"{out.stem}.thumb.md"), picked, mask is not None, words, title, c, fnotes)
+    md = write_notes(results, out.with_name(f"{out.stem}.thumb.md"), picked, mask is not None, words, title, c, fnotes,
+                     brief_why)
     say(f"made {len(results)} thumbnail{'' if len(results) == 1 else 's'} from {picked}")
     for n in fnotes:
         say(f"  fonts: {n}")
@@ -1140,12 +1153,16 @@ def write_sheet(results, path: Path) -> Path:
     return path
 
 
-def write_notes(results, path: Path, picked: str, cut: bool, words: str, title: str, c: dict, fnotes=()) -> Path:
+def write_notes(results, path: Path, picked: str, cut: bool, words: str, title: str, c: dict, fnotes=(),
+                brief_why=None) -> Path:
     lines = ["# Thumbnails", "", f"- Picture: {picked}.",
              f"- Subject: {'lifted off its background (cut-out model, a measurement: check the edges)' if cut else 'not lifted (no clear subject or no model): shown as a print'}.",
              f"- Words: \"{words}\" ({word_count(words)} words)" + (f"; title: \"{title}\"" if title else "") + ".",
              f"- Colours: background {c['background']}, text {c['text']}, accent {c['accent']}."]
     lines += [f"- Fonts: {n}." for n in fnotes] + [""]
+    if brief_why:
+        lines += ["## From the brief", "What the creator answered, and what Venus set from it (every option keeps these):"]
+        lines += [f"- {w}" for w in brief_why] + [""]
     for r in results:
         lines.append(f"## {r['option']}: {r['layout']}")
         lines.append(f"File: {r['file']}")

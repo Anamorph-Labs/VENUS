@@ -2137,6 +2137,13 @@ def main(argv: list[str] | None = None) -> None:
                     "(pictures or a folder of them); give it a name with --as")
     tn.add_argument("--as", dest="as_style", metavar="NAME", help="with --learn: the name to save the style as")
     tn.add_argument("--list-styles", action="store_true", help="the ready and learned thumbnail styles, and every design setting")
+    tn.add_argument("--new-brief", metavar="FILE", help="start a thumbnail brief: the questions to settle with the creator "
+                    "(what the video is, where it's posted, the feeling, words, picture, their design taste, references) "
+                    "before anything is drawn")
+    tn.add_argument("--brief", metavar="FILE", help="design from a filled thumbnail brief: checks it, shows the plan, and "
+                    "with --out draws the options")
+    tn.add_argument("--no-brief", metavar="WORDS", help="only when the creator says to go ahead without the questions: "
+                    "their own words, kept in the notes")
 
     def run_thumbnail(a):
         from . import brand, thumbnail, thumbstyle
@@ -2172,14 +2179,57 @@ def main(argv: list[str] | None = None) -> None:
                   "setting with --design)")
             print(f"use it: alvenus thumbnail VIDEO --words \"...\" --style {a.as_style} --out thumb.jpg")
             return
+        from . import thumbbrief
+
+        if a.new_brief:
+            p = Path(a.new_brief)
+            if p.exists():
+                raise SystemExit(f"{p} already exists; check it with: alvenus thumbnail --brief {p}")
+            p.write_text(json.dumps(thumbbrief.new(a.source or ""), indent=2), encoding="utf-8")
+            print(f"wrote a thumbnail brief to {p}. Nothing is drawn until it is answered. Ask the creator a few "
+                  "questions at a time, in this order:")
+            for n, ks in thumbbrief.ROUNDS:
+                print(f"  {n}: {', '.join(ks)}")
+            print(f"then say your understanding back to them, copy their yes, and: alvenus thumbnail --brief {p}")
+            return
+        kit = None if a.no_brand else brand.load()
+        if a.brief:
+            bp = Path(a.brief)
+            b = thumbbrief.read(bp)
+            probs = thumbbrief.problems(b, bp.parent, kit)
+            if probs:
+                raise SystemExit("the design isn't clear yet, so nothing is drawn. The brief still needs:\n  "
+                                 + "\n  ".join(probs))
+            pl = thumbbrief.plan(b)
+            print("brief clear. Venus will design from it:")
+            for w in pl["why"]:
+                print(f"  - {w}")
+            for n in thumbbrief.advice(b):
+                print(f"  note: {n}")
+            if not a.out:
+                print(f"to draw the options: alvenus thumbnail --brief {bp} --out thumb.jpg")
+                return
+            need_ffmpeg()
+            src = thumbbrief._path(pl["file"] or b["video"], bp.parent)
+            over = dict(pl["design_over"], **thumbnail.parse_design(a.design))
+            thumbnail.make(src, Path(a.out), pl["words"], small=pl["small"], title=pl["title"],
+                           aspect=pl["aspect"], kit=pl["kit"] or kit, accent=a.accent, at=pl["at"], cut=a.cutout,
+                           style=a.style or pl["style"], design_over=over, font=a.font, brief_why=pl["why"],
+                           fit=pl["fit"])
+            return
+        if not a.no_brief:
+            raise SystemExit("Venus designs a thumbnail from a brief, not from a guess. Start one and talk it through "
+                             "with the creator:\n  alvenus thumbnail --new-brief thumb.brief.json VIDEO\n"
+                             "then: alvenus thumbnail --brief thumb.brief.json --out thumb.jpg\n"
+                             "(Only if the creator says to go ahead without the questions: --no-brief \"their words\".)")
         if not (a.source and a.words and a.out):
             raise SystemExit("alvenus thumbnail needs a video or picture, --words and --out "
                              "(or --learn refs/ --as NAME, or --list-styles)")
         need_ffmpeg()
-        kit = None if a.no_brand else brand.load()
         thumbnail.make(Path(a.source), Path(a.out), a.words, small=a.small, title=a.title, layout=a.layout,
                        versus=a.versus, behind=a.behind, aspect=a.aspect, kit=kit, accent=a.accent, at=a.at, cut=a.cutout,
-                       style=a.style, kind=a.kind, design_over=thumbnail.parse_design(a.design), font=a.font)
+                       style=a.style, kind=a.kind, design_over=thumbnail.parse_design(a.design), font=a.font,
+                       brief_why=[f"no brief: the creator said to go ahead without the questions (\"{a.no_brief}\")"])
 
     tn.set_defaults(func=run_thumbnail)
 

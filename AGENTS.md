@@ -790,16 +790,41 @@ in a second). Use the result as `--broll LINE=FILE@SECONDS` or a storyboard clip
 ### Thumbnails (`alvenus thumbnail`)
 
 A thumbnail is the first thing a viewer sees, at the size of a stamp. Make it
-only once the creator wants one, and agree the idea first: ask which video it is
-for, its title, and for thumbnails they admire (read each one and say what you
-take from it). Then:
+only once the creator wants one. **Venus designs from a brief, never from a
+guess**: `alvenus thumbnail` draws nothing until the thumbnail brief is answered.
+
+1. `alvenus thumbnail --new-brief thumb.brief.json video.mp4` writes the
+   questions. Ask them a few at a time, in its rounds, never as a form:
+   - **the video**: what it is about, its title, where it will be posted (the
+     shape), who should click;
+   - **the message**: the feeling at a glance (two or three of their words), the
+     exact words on it and where they come from (the video, the creator, the
+     title), a small line if any;
+   - **the picture**: which moment or picture, and why it pulls;
+   - **their taste**: colours (their kit, or their words turned into colours and
+     shown), light or dark, the kind of type, colour or black and white, calm or
+     busy ("either" is an answer), and what they don't want;
+   - **what they admire**: thumbnails they like (look at each and say what you
+     take from it; `--learn` turns them into a style), or "none".
+   Don't fill an answer they didn't give. If they are unsure, show them choices.
+2. Say your understanding back in one or two sentences with the concrete
+   choices, and copy their yes into `creator_yes`.
+3. `alvenus thumbnail --brief thumb.brief.json` checks it and prints the plan
+   (which answer sets what, which designs fit). Then add `--out thumb.jpg` to
+   draw. The notes list every answer and what Venus set from it, so the creator
+   can disagree with one thing.
+4. Only when the creator says to go ahead without the questions:
+   `--no-brief "their words"` (kept in the notes).
+
+Then:
 
 - **One subject, one idea.** The strongest frame of one person or thing, and
   four words or fewer. Words and title work as a pair: the words add what the
   title doesn't say (the number, the stakes, the question), never the title again.
   Only words, numbers and names the creator gave you or the video says.
-- `alvenus thumbnail video.mp4 --words "He saved *5,000* children" --small
-  "The Good Maharaja" --title "THEIR TITLE" --out thumb.jpg` finds the sharpest,
+- The brief's words, picture and shape go to the drawing (`alvenus thumbnail
+  video.mp4 --words "..." --small "..." --title "..." --out thumb.jpg` with
+  `--no-brief` takes them as flags). With `"find": true` Venus finds the sharpest,
   well-lit frame with the subject large (`--at SECONDS` to choose it yourself, or
   give a picture), lifts the subject off its background, and draws three
   different options in the brand kit. `*marked*` words get the accent.
@@ -811,7 +836,7 @@ take from it). Then:
   background=dark, type=serif"` changes any of them on every option;
   `alvenus thumbnail --list-styles` lists the settings and the ready styles.
 - **With references** (the best start): `alvenus thumbnail --learn refs/ --as
-  their-style` measures each thumbnail they like (subject side, size and
+  their-style` (then `"style": "their-style"` in the brief) measures each thumbnail they like (subject side, size and
   closeness, colour or black and white, a white cut-out edge, the background,
   where the words sit and their colour, the palette) and keeps up to three
   designs that recur; then `--style their-style`. It writes
@@ -820,12 +845,12 @@ take from it). Then:
   of type is not measured (a picture model's guess is shown, not used): look at
   the references and set `type=heavy|sans|serif|classic` yourself. Nothing from
   the references is copied; their colours are used only when there is no brand kit.
-- **Without references**: ask how it should feel, in their words, and turn that
-  into `--style` (ready ones: bold-face, editorial-collage, quiet-poster,
-  cinematic, newspaper, archive, spotlight, clean-grid, big-number with
-  `--versus "$2 billion|$0.00"`, giant-word with `--behind "LUCK"`) or into
-  `--design` settings. `--kind documentary|history|story|essay|news|explainer|
-  how-to|tech|travel|vlog|music` picks three ready styles that suit the video.
+- **Without references**: the brief's feeling and taste choose three ready
+  styles that fit and still look different from each other. `--style` overrules
+  them (bold-face, editorial-collage, quiet-poster, cinematic, newspaper,
+  archive, spotlight, clean-grid; big-number with `--versus "$2 billion|$0.00"`,
+  giant-word with `--behind "LUCK"`), and `--design` settings win over the
+  brief on every option: tell the creator when you change what they answered.
   The three options always differ, so the creator chooses by looking.
 - **Their taste carries over.** When they pick one, record it: `alvenus taste pick
   thumbnail:STYLE` (the style named on the sheet); next time their picks come first.

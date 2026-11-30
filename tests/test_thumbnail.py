@@ -165,3 +165,72 @@ class Learn(unittest.TestCase):
             S.sheet(style, Path(t) / "sheet.jpg")
             with self.assertRaises(SystemExit):
                 S.learn([refs], "bad name!", cut="none", see=False, say=lambda *_: None)
+
+
+class Brief(unittest.TestCase):
+    """Venus designs a thumbnail from the creator's answers, never from a guess."""
+
+    KIT = {"colours": {}, "background": "#F6F2EA", "text": "#22201D", "accent": "#2B4A78"}
+
+    def filled(self, d: Path, **design) -> dict:
+        from PIL import Image
+
+        from alvenus import thumbbrief as B
+
+        pic = d / "pic.png"
+        Image.new("RGB", (320, 180), (200, 190, 170)).save(pic)
+        b = B.new(str(pic))
+        b.update({"about": "a film about a tool that tells videos as stories", "title": "none yet", "where": "youtube",
+                  "viewer": "people who make short videos", "feeling": "calm, elegant",
+                  "words": "Tell it like a *story*", "words_from": "the video says it", "small": "",
+                  "picture": {"file": str(pic), "why": "the strongest single image in the film"},
+                  "references": "none",
+                  "playback": "A 16:9 YouTube thumbnail, calm and light, serif words, no capitals.",
+                  "creator_yes": "yes, go"})
+        b["design"] = dict({"colours": "brand kit", "light_or_dark": "light", "type": "serif", "photo": "bw",
+                            "busy_or_calm": "calm", "avoid": ["capitals"]}, **design)
+        return b
+
+    def test_empty_brief_is_not_clear(self):
+        from alvenus import thumbbrief as B
+
+        probs = B.problems(B.new(""), None, self.KIT)
+        for k in ("about", "where", "feeling", "words", "picture", "design.type", "references", "playback", "creator_yes"):
+            self.assertTrue(any(p.startswith(k) for p in probs), k)
+
+    def test_filled_brief_is_clear(self):
+        from alvenus import thumbbrief as B
+
+        with tempfile.TemporaryDirectory() as t:
+            b = self.filled(Path(t))
+            self.assertEqual(B.problems(b, Path(t), self.KIT), [])
+            self.assertTrue(any("brand kit" in p and "no kit" in p for p in B.problems(b, Path(t), None)))
+            b["creator_yes"] = ""
+            self.assertTrue(any(p.startswith("creator_yes") for p in B.problems(b, Path(t), self.KIT)))
+
+    def test_answers_steer_the_design(self):
+        from alvenus import thumbbrief as B
+
+        with tempfile.TemporaryDirectory() as t:
+            calm = B.plan(self.filled(Path(t)))
+            self.assertEqual(calm["aspect"], "16:9")
+            self.assertEqual(calm["fit"]["background"], ["flat"])
+            self.assertFalse(calm["design_over"]["caps"])
+            self.assertIn("quiet-poster", calm["style"].split(","))
+            bold = B.plan(dict(self.filled(Path(t), light_or_dark="dark", type="heavy", photo="colour",
+                                           busy_or_calm="busy", avoid=["sparkles"]), feeling="bold, dramatic",
+                               where="shorts"))
+            self.assertEqual(bold["aspect"], "9:16")
+            self.assertIn("dark", bold["fit"]["background"])
+            self.assertIn("bold-face", bold["style"].split(","))
+            self.assertNotEqual(calm["style"], bold["style"])
+            self.assertTrue(any("to check by eye" in w and "sparkles" in w for w in bold["why"]))
+            # three designs that still look different once the creator's choices are applied
+            self.assertEqual(len(set(bold["style"].split(","))), 3)
+
+    def test_draws_nothing_without_a_brief(self):
+        from alvenus.cli import main
+
+        with tempfile.TemporaryDirectory() as t, self.assertRaises(SystemExit) as e:
+            main(["thumbnail", str(Path(t) / "v.mp4"), "--words", "x", "--out", str(Path(t) / "t.jpg")])
+        self.assertIn("brief", str(e.exception.code))

@@ -4,6 +4,7 @@ Each release, newest first, in plain words. `alvenus update --check` reads this 
 so keep the heading shape: `## VERSION (DATE)` and one `-` line per change.
 
 ## Coming in the next release
+- Thumbnails start from a brief: Venus draws nothing until your AI has asked you what the video is, where it's posted, the feeling, the words, the picture, your design taste and thumbnails you like, said it back and had your yes (`alvenus thumbnail --new-brief`, then `--brief`). It designs from your answers (shape, light or dark, type, colour, calm or busy, what to keep out) and the notes say which answer led to each choice.
 - `alvenus thumbnail` designs three different thumbnail options from a video or picture in your brand, each checked at the size people see it in a feed. Nothing is fixed to one look: 17 design settings to mix, 10 ready styles picked by the kind of video and by what you picked before, styles learned from your own reference thumbnails (`--learn refs/ --as NAME`), and your own fonts.
 - Narration is calm by default: the AI guide asks for a calm, natural read at a good pace whenever it writes a voice script or directions, with a ready direction in `alvenus about --json` (`voice_direction`); emotion and drama only when the creator asks.
 - Venus waits for a clear ask: `alvenus storyboard` lays out nothing until the brief lists the references (each read shot by shot) or "none", the AI's understanding said back to the creator, and the creator's own yes to it.
