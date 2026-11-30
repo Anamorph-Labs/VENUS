@@ -7,6 +7,8 @@
 
 <h3 align="center">A free video editor that tells a story, on your own computer.</h3>
 
+<p align="center">Website: <a href="https://anamorphlabs.com/venus/">anamorphlabs.com/venus</a></p>
+
 <p align="center"><a href="https://anamorphlabs.com/venus/">Read the announcement</a></p>
 
 <p align="center">
