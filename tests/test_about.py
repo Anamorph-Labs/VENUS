@@ -25,6 +25,11 @@ class About(unittest.TestCase):
         self.assertTrue({"picture", "sfx", "suggest"} <= have)  # named in its "instead" lines
         self.assertIn("It does not:", run())
 
+    def test_calm_voice_direction_by_default(self):
+        d = json.loads(run("--json"))
+        self.assertIn("Calm", d["voice_direction"])
+        self.assertTrue(any("calm by default" in r for r in d["rules_for_your_ai"]))
+
 
 if __name__ == "__main__":
     unittest.main()

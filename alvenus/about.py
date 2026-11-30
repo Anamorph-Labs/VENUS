@@ -48,8 +48,12 @@ RULES = [
     "Say who did what: what Venus measured or chose (its notes and reports) apart from what you chose. Never present your guess as Venus's measurement.",
     "When something goes wrong, say whose step it was. If it was yours (a wrong setting, a misread request, a picture you picked), say so and fix it. If Venus failed, report its exact message.",
     "Speak in your own natural voice, not ours: these lines are for you, not a script. Explain and reply the way you naturally would, in your own words and in the creator's language.",
+    "Narration you write for the creator is calm by default: a natural, conversational read at a good pace, no heavy emotion tags or dramatic delivery, unless they ask for it (`voice_direction` in --json).",
     "Report only what happened: a video is ready only when Venus printed its path and the file is there.",
 ]
+
+VOICE_DIRECTION = ("Calm, natural documentary narration at a good, even pace. Low and steady; conversational, "
+                   "like telling a friend a true story. No dramatic emphasis or theatrical emotion.")
 
 PREVIEW = {"studio", "ideas"}  # in preview: not offered to creators yet
 
@@ -67,6 +71,7 @@ def facts(sub) -> dict:
         "does_not": [{"what": w, "instead": i} for w, i in DOES_NOT],
         "commands": [{"name": n, "does": h} for n, h in commands(sub)],
         "rules_for_your_ai": RULES,
+        "voice_direction": VOICE_DIRECTION,  # the default read for any narration you write for the creator; theirs wins
         "guide": "AGENTS.md (start with its first section), craft: CRAFT.md",
     }
 

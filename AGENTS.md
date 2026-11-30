@@ -644,6 +644,17 @@ suits calm, long-form or documentary pieces.
   speaker's face on the hook, the turn and the payoff: the audience needs the
   person there. Choose the moment inside the B-roll file with `@SECONDS`. Only
   use clips the creator gave you.
+- **Narration is calm by default.** When you write a narration script or voice
+  directions for the creator to record or generate (in any text-to-speech app),
+  ask for a calm, natural, conversational read at a good pace: steady, warm,
+  never slow. No heavy emotion tags ("[awed]", "[urgent]", "[epic]"), no
+  dramatic, high-pitched or exaggerated delivery. If the creator asks for
+  emotion or drama, give it to them: calm is the starting point, not a limit.
+  A default direction you can adapt: *"Calm, natural documentary narration at
+  a good, even pace. Low and steady; conversational, like telling a friend a
+  true story. No dramatic emphasis or theatrical emotion."* (`alvenus about
+  --json` gives it as `voice_direction`.) Listen to the first take with them
+  before they record the rest.
 - **Music** sets the mood. **Ask for the creator's own music first.** If you
   ever use something they didn't give (a Venus sound, a placeholder), say so
   plainly. Read it before you cut: `alvenus listen song.mp3 --voice voice.wav`
