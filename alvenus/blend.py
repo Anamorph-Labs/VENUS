@@ -391,7 +391,7 @@ def report(recipe: dict, readings: dict, sl: list[dict], shots: list, music: Pat
 # --- the whole step ---------------------------------------------------------------
 
 def plan(recipe_path: Path, clips: list[str], music: Path, out: Path, seed: int = 0, in_order: bool = False,
-         say=print) -> tuple[list, dict, Path]:
+         say=print, resolution: str | None = None) -> tuple[list, dict, Path]:
     from .montage import analyse, find_clips, song_map, save_plan
     from .style import LOOKS
 
@@ -427,7 +427,8 @@ def plan(recipe_path: Path, clips: list[str], music: Path, out: Path, seed: int 
         LOOKS[look] = grade(readings[recipe["look"]]["colour"])
     out.parent.mkdir(parents=True, exist_ok=True)
     plan_path = out.with_suffix(".montage.json")
-    settings = {"music": str(Path(music).resolve()), "out": str(out.resolve()), "aspect": shape, "look": look,
+    settings = {"music": str(Path(music).resolve()), "out": str(out.resolve()), "aspect": shape,
+                "resolution": resolution or recipe.get("resolution") or "1080", "look": look,
                 "look_filter": LOOKS.get(look, ""), "title": None, "accent": "#FFD23F", "title_style": "stamp",
                 "recipe": str(Path(recipe_path).resolve())}
     save_plan(plan_path, shots, settings)

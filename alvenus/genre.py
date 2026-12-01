@@ -26,6 +26,11 @@ EXTRAS: dict = {}  # archive: [(year, tag, note, t0, t1, scene)]; verses: [(text
 LT_STYLES = ("bar", "doc")
 
 
+def _px(w: int, h: int, n: float = 1) -> int:
+    """n pixels of the 1080p frame these were designed on, at this frame's size (twice as many in 4K)."""
+    return max(1, round(n * min(w, h) / 1080))
+
+
 def matte(w: int, h: int) -> int:
     """Height of each letterbox bar in pixels (0 when there is none)."""
     if EXTRAS.get("band"):  # the ultra-wide band: a thin strip of picture across black, on any frame, even vertical
@@ -133,7 +138,7 @@ def datestamp(text: str, total: float, w: int, h: int) -> list[str]:
         f"Dialogue: 6,{_t(0)},{_t(total + 1)},Card,,0,0,0,,{{\\an3\\pos({x},{y})\\fnDM Mono\\fs{size}\\fsp{round(size * 0.08)}"
         f"\\bord{max(2, round(size * 0.18))}\\blur{max(3, round(size * 0.25))}\\3c&H003C9AFF&\\3a&HB0&\\shad0\\1c&H003C9AFF&\\1a&HFF&}}{body}",
         f"Dialogue: 7,{_t(0)},{_t(total + 1)},Card,,0,0,0,,{{\\an3\\pos({x},{y})\\fnDM Mono\\fs{size}\\fsp{round(size * 0.08)}"
-        f"\\bord0\\shad0\\blur0.6\\1c&H0060B4FF&}}{body}",
+        f"\\bord0\\shad0\\blur{0.6 * min(w, h) / 1080:.2f}\\1c&H0060B4FF&}}{body}",
     ]
 
 
@@ -241,7 +246,7 @@ def place_title(text: str, w: int, h: int, accent: str, start: float, end: float
         step = max(25, min(60, 900 // max(1, len(coords))))
         chars = "".join(f"{{\\alpha&HFF&\\t({k * step},{k * step + 1},\\alpha&H00&)}}{_esc(c)}" for k, c in enumerate(coords.upper()))
         rows.append(f"Dialogue: 4,{_t(start + 0.9)},{_t(end)},Card,,0,0,0,,{{\\an8\\pos({cx},{cy + round(size * 0.68)})\\fnDM Mono\\fs{cs}"
-                    f"\\fsp{round(cs * 0.3)}\\bord0\\shad1\\4a&H80&\\1c&H00F0F0F0&\\fad(0,{out})}}{chars}")
+                    f"\\fsp{round(cs * 0.3)}\\bord0\\shad{_px(w, h)}\\4a&H80&\\1c&H00F0F0F0&\\fad(0,{out})}}{chars}")
     if route:
         rows += _route(route, at, cx, cy + round(size * 0.68) + round(u * 0.085), w, h, accent, start + 1.1, end, out)
     return rows
@@ -279,7 +284,7 @@ def _route(names: list[str], at: int, cx: int, y: int, w: int, h: int, accent: s
         if len(names) <= 5:
             fs = round(u * 0.022)
             rows.append(f"Dialogue: 5,{_t(t0)},{_t(t1)},Card,,0,0,0,,{{\\an8\\pos({px:.0f},{y + r + round(fs * 0.6)})\\fnDM Mono\\fs{fs}"
-                        f"\\fsp{round(fs * 0.15)}\\bord0\\shad1\\4a&H80&\\1c{hi if i == at else '&H00E8E8E8&'}{fade}}}{_esc(names[i].upper())}")
+                        f"\\fsp{round(fs * 0.15)}\\bord0\\shad{_px(w, h)}\\4a&H80&\\1c{hi if i == at else '&H00E8E8E8&'}{fade}}}{_esc(names[i].upper())}")
     return rows
 
 
@@ -320,7 +325,7 @@ def archive_card(year: str, tag: str, note: str, t0: float, t1: float, w: int, h
         y = round(h * (0.78 if not vertical else 0.89))
         an = (3 if right else 1) if not vertical else 2
         rows.append(f"Dialogue: 5,{_t(t0 + 0.15)},{_t(t1)},Card,,0,0,0,,{{\\an{an}\\pos({x},{y})\\fnLibre Baskerville\\fs{big}"
-                    f"\\bord0\\shad{max(1, round(big * 0.03))}\\4a&H50&\\1c&H00F2F2F2&\\blur12\\alpha&HFF&"
+                    f"\\bord0\\shad{max(1, round(big * 0.03))}\\4a&H50&\\1c&H00F2F2F2&\\blur{_px(w, h, 12)}\\alpha&HFF&"
                     f"\\t(0,700,0.6,\\blur0\\alpha&H00&)\\fad(0,350)}}{_esc(year)}")
     if tag:
         tx = round(w * (0.73 if right else 0.06)) if not vertical else round(w * 0.5)
@@ -329,7 +334,7 @@ def archive_card(year: str, tag: str, note: str, t0: float, t1: float, w: int, h
         if note:
             nx = tx if not vertical else w // 2
             rows.append(f"Dialogue: 6,{_t(t0 + 0.75)},{_t(t1)},Card,,0,0,0,,{{\\an{8 if vertical else 7}\\pos({nx},{ty + round(tag_size * 2.2)})"
-                        f"\\fnDM Mono\\fs{small}\\fsp{round(small * 0.08)}\\bord0\\shad1\\4a&H60&\\1c&H00CFCFCF&"
+                        f"\\fnDM Mono\\fs{small}\\fsp{round(small * 0.08)}\\bord0\\shad{_px(w, h)}\\4a&H60&\\1c&H00CFCFCF&"
                         f"\\alpha&HFF&\\t(0,400,\\alpha&H00&)\\fad(0,300)}}{_esc(note)}")
     return rows
 
@@ -351,7 +356,7 @@ def verse_card(text: str, source: str, t0: float, t1: float, w: int, h: int, acc
                   f"\\alpha&HFF&\\t(0,700,\\alpha&HA8&)\\blur{round(band * 0.4)}\\fad(0,400)")]
     body = "\\N".join(_esc(l) for l in lines)
     rows.append(f"Dialogue: 5,{_t(t0 + 0.2)},{_t(t1)},Card,,0,0,0,,{{\\an8\\q2\\pos({x},{y})\\fnLibre Baskerville\\fs{size}"
-                f"\\bord0\\shad{max(1, round(size * 0.05))}\\4a&H40&\\1c&H00FFFFFF&\\blur8\\alpha&HFF&"
+                f"\\bord0\\shad{max(1, round(size * 0.05))}\\4a&H40&\\1c&H00FFFFFF&\\blur{_px(w, h, 8)}\\alpha&HFF&"
                 f"\\t(0,900,0.6,\\blur0\\alpha&H00&)\\fad(0,400)}}{body}")
     if source:
         rows += _tag(6, t0 + 0.9, t1, source, x, y + lh * len(lines) + round(size * 0.5), round(size * 0.5), accent, an=8)
@@ -378,7 +383,7 @@ def credit(role: str, name: str, t0: float, t1: float, w: int, h: int, k: int = 
     rows = []
     if role:
         rows.append(f"Dialogue: 6,{_t(t0)},{_t(t1)},Card,,0,0,0,,{{\\an{halign}\\pos({x},{yr})\\fnDM Mono\\fs{small}"
-                    f"\\fsp{round(small * 0.5)}\\bord0\\shad1\\4a&H70&\\1c&H00D6D6D6&{fade}}}{_esc(role.upper())}")
+                    f"\\fsp{round(small * 0.5)}\\bord0\\shad{_px(w, h)}\\4a&H70&\\1c&H00D6D6D6&{fade}}}{_esc(role.upper())}")
     rows.append(f"Dialogue: 6,{_t(t0 + 0.25)},{_t(t1)},Card,,0,0,0,,{{\\an{halign}\\pos({x},{yn})\\fnLibre Baskerville\\fs{size}"
-                f"\\fsp{round(size * 0.3)}\\bord0\\shad1\\4a&H70&\\1c&H00F4F4F4&{fade}}}{_esc(name.upper())}")
+                f"\\fsp{round(size * 0.3)}\\bord0\\shad{_px(w, h)}\\4a&H70&\\1c&H00F4F4F4&{fade}}}{_esc(name.upper())}")
     return rows

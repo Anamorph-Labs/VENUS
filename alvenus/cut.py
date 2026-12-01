@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from .media import has_video, run, speech_regions, video_size
+from .media import deliver, has_video, is_4k, run, speech_regions, video_size
 
 
 @dataclass
@@ -315,7 +315,7 @@ def _clip_filters(c: Clip, sw_sh, w: int, h: int, fps: float, video: bool) -> tu
         vf = (
             f"[0:v]{head},split[f][b];"
             f"[b]scale={w // 4}:{h // 4}:force_original_aspect_ratio=increase,crop={w // 4}:{h // 4},"
-            f"boxblur=10:2,eq=brightness=-0.12:saturation=0.8,scale={w}:{h}[bb];"
+            f"boxblur={max(1, round(10 * min(w, h) / 1080))}:2,eq=brightness=-0.12:saturation=0.8,scale={w}:{h}[bb];"
             f"[f]scale={w}:{h}:force_original_aspect_ratio=decrease[ff];"
             f"[bb][ff]overlay=(W-w)/2:(H-h)/2,setsar=1,format=yuv420p"
         )
@@ -490,7 +490,8 @@ def _join(files, clips, sources, out, srt, size, w, h, fps, video, room_tone, cr
     args += [
         "-filter_complex", ";".join(parts),
         "-map", f"[{vlast}]", "-map", "[ao]",
-        "-c:v", "libx264", "-preset", "medium", "-crf", str(crf), "-pix_fmt", "yuv420p",
+        *(deliver(w, h, crf) if is_4k(w, h) and crf > 14 else  # the finished 4K cut gets room for its detail
+          ["-c:v", "libx264", "-preset", "medium", "-crf", str(crf), "-pix_fmt", "yuv420p"]),
         "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(out),
     ]
     run(args)

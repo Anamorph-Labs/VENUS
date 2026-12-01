@@ -337,12 +337,12 @@ def _paper(design: str, w: int, h: int, dark: bool, seed: int):
     return img.filter(ImageFilter.GaussianBlur(0.4))
 
 
-def _barcode(draw, x: int, y: int, bw: int, bh: int, rng, ink) -> None:
+def _barcode(draw, x: int, y: int, bw: int, bh: int, rng, ink, k: int = 1) -> None:
     cx = x
     while cx < x + bw:
-        t = rng.choice((1, 1, 2, 3))
+        t = rng.choice((1, 1, 2, 3)) * k
         draw.rectangle([cx, y, cx + t - 1, y + bh], fill=ink)
-        cx += t + rng.choice((1, 2, 2, 3))
+        cx += t + rng.choice((1, 2, 2, 3)) * k
 
 
 def _font(name: str, size: int):
@@ -366,14 +366,15 @@ def background(design: str, w: int, h: int, k: int, total: int, label: str, dark
     rng = random.Random(100 + k)
     ox, oy = (W - w) // 2, (H - h) // 2  # the visible frame inside the larger sheet
     u = min(w, h)
+    lw = max(1, round(u / 1080))  # a hairline keeps its weight at 4K
     ink = (235, 235, 235, 255) if dark else (20, 20, 20, 255)
     faint = (255, 255, 255, 22) if dark else (0, 0, 0, 20)
     if design == "mono":
         step = round(u / (11 if h > w else 14))
         for x in range(ox % step, W, step):
-            d.line([(x, 0), (x, H)], fill=faint, width=1)
+            d.line([(x, 0), (x, H)], fill=faint, width=lw)
         for y in range(oy % step, H, step):
-            d.line([(0, y), (W, y)], fill=faint, width=1)
+            d.line([(0, y), (W, y)], fill=faint, width=lw)
         m = round(u * 0.06)
         small = _font("DMMono-Regular.ttf", round(u * 0.018))
         tiny = _font("DMMono-Regular.ttf", round(u * 0.0135))
@@ -384,16 +385,16 @@ def background(design: str, w: int, h: int, k: int, total: int, label: str, dark
         mid = f"{k + 1:02d} / {total:02d}"
         d.text((ox + w // 2 - d.textlength(mid, font=tiny) // 2, oy + m + 2), mid, font=tiny, fill=ink[:3] + (150,))
         y_rule = oy + m + round(u * 0.032)
-        d.line([(ox + m, y_rule), (ox + w - m, y_rule)], fill=ink[:3] + (90,), width=1)
+        d.line([(ox + m, y_rule), (ox + w - m, y_rule)], fill=ink[:3] + (90,), width=lw)
         # crop marks
         c = round(u * 0.012)
         for cx, cy in ((ox + m, oy + round(h * 0.2)), (ox + w - m, oy + round(h * 0.2)),
                        (ox + m, oy + h - round(h * 0.2)), (ox + w - m, oy + h - round(h * 0.2))):
-            d.line([(cx - c, cy), (cx + c, cy)], fill=ink[:3] + (140,), width=1)
-            d.line([(cx, cy - c), (cx, cy + c)], fill=ink[:3] + (140,), width=1)
+            d.line([(cx - c, cy), (cx + c, cy)], fill=ink[:3] + (140,), width=lw)
+            d.line([(cx, cy - c), (cx, cy + c)], fill=ink[:3] + (140,), width=lw)
         # footer: barcode, and two tiny columns: this scene's own words, and a colophon
         bh = round(u * 0.035)
-        _barcode(d, ox + w - m - round(u * 0.16), oy + h - m - bh, round(u * 0.16), bh, rng, ink)
+        _barcode(d, ox + w - m - round(u * 0.16), oy + h - m - bh, round(u * 0.16), bh, rng, ink, lw)
         col_w = round(u * 0.2)
 
         def wrap(words: list[str]) -> list[str]:

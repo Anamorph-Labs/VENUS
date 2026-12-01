@@ -11,7 +11,7 @@ from pathlib import Path
 
 # plan key -> (command-line dest, how to turn the plan value into the flag value)
 _SIMPLE = {
-    "script": "script", "out": "out", "aspect": "aspect", "captions": "captions",
+    "script": "script", "out": "out", "aspect": "aspect", "resolution": "resolution", "captions": "captions",
     "model": "model", "max_pause": "max_pause", "keep_pauses": "keep_pauses",
     "beat": "beat", "scene_beat": "scene_beat", "music": "music", "music_lufs": "music_lufs",
     "title": "title", "end_card": "end_card", "look": "look", "caption_style": "caption_style", "accent": "accent",
@@ -108,7 +108,7 @@ def write(path: Path, a, choices, cutaways) -> None:
         "_how_to_use": HELP,
         # Absolute paths, so the plan works from any folder.
         "script": _abs(a.script), "takes": [_abs(t) for t in a.takes], "out": _abs(a.out),
-        "aspect": a.aspect, "captions": bool(a.captions),
+        "aspect": a.aspect, "resolution": getattr(a, "resolution", None) or "1080", "captions": bool(a.captions),
         "picks": picks,
         "chosen_now": {str(c.line + 1): (c.take.index if c.take else "none") for c in choices},
         "max_pause": None if a.keep_pauses else a.max_pause, "keep_pauses": bool(a.keep_pauses),

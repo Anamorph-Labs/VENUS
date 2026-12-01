@@ -95,7 +95,8 @@ learns their style.
 Phone footage works as it comes: sideways-stored portrait video, HEVC `.mov`,
 60 fps and variable frame rate.
 
-Steer it with `--aspect 9:16` (or 16:9, 1:1, 4:5), `--pick 2=5` (use take 5 for
+Steer it with `--aspect 9:16` (or 16:9, 1:1, 4:5), `--resolution 4k` (true 4K,
+drawn at that size, not enlarged), `--pick 2=5` (use take 5 for
 line 2), `--pick 4=none` (drop line 4), `--max-pause` / `--keep-pauses`,
 `--beat 0.25` (breath between lines), `--scene-beat 0.9` (longer breath where the
 script has a blank line), `--no-punch-in`.

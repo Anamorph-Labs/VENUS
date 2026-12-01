@@ -560,7 +560,7 @@ def title_events(text: str, w: int, h: int, accent: str, start: float, end: floa
            f"{{\\an8\\pos({cx},{bar_y})\\p1\\bord0\\shad0\\1c{hi}\\fscx0\\t(0,450,0.5,\\fscx100)\\fad(0,{out_fade})}}"
            f"{rect(bar_w, bar_h)}{{\\p0}}")
     if kind == "reveal":
-        txt = (head + f"{{\\an8\\q2{fs}\\shad0\\clip(0,{y - 4},{w},{y + block_h + 6})\\move({cx},{y + block_h},{cx},{y},0,520)"
+        txt = (head + f"{{\\an8\\q2{fs}\\shad0\\clip(0,{y - round(4 * min(w, h) / 1080)},{w},{y + block_h + round(6 * min(w, h) / 1080)})\\move({cx},{y + block_h},{cx},{y},0,520)"
                f"\\fad(0,{out_fade})}}{body}")
         return [txt, bar]
     if kind == "type":

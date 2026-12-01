@@ -42,25 +42,29 @@ def desk(w: int, h: int, k: int, accent: str = "#C0392B") -> Image.Image:
     base = 30 + 18 * (1 - np.hypot(x - 0.5, y - 0.5))
     img = Image.fromarray(np.stack([base * 1.02, base * 0.98, base * 0.96], -1).clip(0, 255).astype(np.uint8)).convert("RGBA")
     u = min(w, h)
+    sc = u / 1080  # laid out on the 1080p desk, drawn at this size: 4K gets the same scraps, twice as fine
     for _ in range(6):  # paper scraps with lines of "type"
-        pw, ph = int(u * rng.uniform(0.35, 0.7)), int(u * rng.uniform(0.3, 0.6))
+        pw0, ph0 = int(1080 * rng.uniform(0.35, 0.7)), int(1080 * rng.uniform(0.3, 0.6))
+        pw, ph = round(pw0 * sc), round(ph0 * sc)
         scrap = Image.new("RGBA", (pw, ph), (205, 200, 188, int(rng.uniform(26, 48))))
         d = ImageDraw.Draw(scrap)
-        lh = max(6, int(u * 0.016))
-        for row in range(int(ph * 0.12), ph - lh, lh):
+        lh = max(6, int(1080 * 0.016))
+        for row in range(int(ph0 * 0.12), ph0 - lh, lh):
             if rng.random() < 0.85:
-                d.rectangle([int(pw * 0.08), row, int(pw * rng.uniform(0.45, 0.92)), row + max(2, lh // 3)], fill=(20, 20, 20, 70))
+                d.rectangle([round(int(pw0 * 0.08) * sc), round(row * sc), round(int(pw0 * rng.uniform(0.45, 0.92)) * sc),
+                             round((row + max(2, lh // 3)) * sc)], fill=(20, 20, 20, 70))
         scrap = scrap.rotate(rng.uniform(-8, 8), expand=True, resample=Image.BICUBIC)
         img.alpha_composite(scrap, (int(rng.uniform(-0.1, 0.85) * w), int(rng.uniform(-0.1, 0.8) * h)))
     d = ImageDraw.Draw(img)
     line = (235, 235, 230, 40)
+    lw = max(1, round(u / 1080))  # lines keep their weight at 4K
     for fx in (0.08, 0.92):
-        d.line([(int(w * fx), 0), (int(w * fx), h)], fill=line, width=1)
+        d.line([(int(w * fx), 0), (int(w * fx), h)], fill=line, width=lw)
     for fy in (0.1, 0.9):
-        d.line([(0, int(h * fy)), (w, int(h * fy))], fill=line, width=1)
+        d.line([(0, int(h * fy)), (w, int(h * fy))], fill=line, width=lw)
     for i in range(0, w, max(8, u // 60)):  # a small ruler along the bottom line
-        tick = 8 if i % (5 * max(8, u // 60)) == 0 else 4
-        d.line([(i, int(h * 0.9)), (i, int(h * 0.9) + tick)], fill=line, width=1)
+        tick = (8 if i % (5 * max(8, u // 60)) == 0 else 4) * lw
+        d.line([(i, int(h * 0.9)), (i, int(h * 0.9) + tick)], fill=line, width=lw)
     r, g, b = (int(accent.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4))
     cx, cy = (0.95, 0.15) if k % 2 == 0 else (0.05, 0.85)
     glow = np.exp(-((x - cx) ** 2 + ((y - cy) * h / w) ** 2) / 0.09)[..., None] * 0.55
@@ -111,7 +115,7 @@ def frame_overlay(kind: str, w: int, h: int, k: int) -> Image.Image:
         rgb = np.stack([shade, shade * 0.995, shade * 0.985], -1)
     else:
         a = np.clip((edge + 0.7 * (n - 0.5) - 0.38) * 6, 0, 1)
-        a = np.asarray(Image.fromarray((a * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(2)), np.float32) / 255
+        a = np.asarray(Image.fromarray((a * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(2 * min(W, H) / 1080)), np.float32) / 255
         rgb = np.stack([np.full_like(n, 34 + 18 * n), np.full_like(n, 26 + 12 * n), np.full_like(n, 20 + 8 * n)], -1)
     img = np.concatenate([rgb, (a * 255)[..., None]], -1).clip(0, 255).astype(np.uint8)
     return Image.fromarray(img, "RGBA")

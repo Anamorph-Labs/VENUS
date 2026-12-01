@@ -23,6 +23,7 @@ STRENGTHS = [
     "Cuts clips to a song: every cut on the beat, the strongest moment on the drop.",
     "Reads reference videos shot by shot and cuts the creator's clips the same way.",
     "Designs thumbnails from a brief the creator answered (what the video is, where it's posted, the feeling, words, picture, their design taste, references): three options in the brand, each checked at feed size, with the reason for every choice; learns a thumbnail style from the creator's references (`alvenus thumbnail --new-brief`, then `--brief`).",
+    "Makes true 4K (`--resolution 4k` on cut, montage, make and blend, or `\"resolution\": \"4k\"` in a storyboard): every word, line, chart and drawing is drawn at 3840 x 2160 (2160 x 3840 tall), not a 1080p video enlarged.",
     "Draws its own pictures (icons, small drawn scenes, charts, maps, designed pages) when there is no footage.",
     "Uses the creator's brand colours and fonts first, and checks every render against them.",
     "Waits for a clear ask: lays out nothing until the references are read and the creator has agreed to what their AI understood.",
@@ -39,6 +40,8 @@ DOES_NOT = [
     ("download footage, music or pictures from the internet", "ask the creator for their files; they download anything themselves"),
     ("upload, post or send anything", "the creator posts the finished file; `alvenus suggest` only prints a link they submit themselves"),
     ("recognise faces or read the words on a screen", "its checks measure detail, brightness, colour and movement; look at the frames yourself"),
+    ("add detail a clip or photo doesn't have: footage smaller than the video (a 1080p clip in a 4K video) is enlarged and stays as sharp as it was shot",
+     "for a sharp 4K video use clips and photos of 4K or larger; Venus names the smaller ones when it builds"),
     ("open or change a Premiere Pro or DaVinci Resolve project", "it writes a timeline (.xml, .edl) those apps can import"),
 ]
 

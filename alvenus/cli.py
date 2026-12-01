@@ -22,6 +22,7 @@ from .wordtime import timed_words
 from .graphics import (mark as mark_words, parse_charts, parse_highlights, parse_line_charts, parse_lines, parse_lower_thirds,
                        parse_maps, parse_quotes, parse_stats, parse_timelines)
 from .refine import find_fillers, has_restart, keep_last_attempt
+from . import media
 from .media import duration, frame_rate, has_video, load_audio, need_ffmpeg, speech_regions, video_size
 from .timeline import write_edl
 
@@ -88,6 +89,20 @@ def find_sources(items: list[str]) -> list[Path]:
 
 
 ASPECTS = {"16:9": "1920x1080", "9:16": "1080x1920", "1:1": "1080x1080", "4:5": "1080x1350"}
+RESOLUTIONS = ("1080", "4k")
+
+
+def size_of(aspect: str, resolution: str | None = None) -> str:
+    """The frame size Venus draws at. "4k" is true 4K: every picture, word and line is
+    drawn at 3840 x 2160 (2160 x 3840 tall), never a 1080p frame enlarged. Drafts
+    stay small, whatever is asked."""
+    w, h = (int(x) for x in ASPECTS[aspect].split("x"))
+    res = str(resolution or "1080").lower()
+    if res not in RESOLUTIONS:
+        raise SystemExit(f"resolution {resolution!r}: choose 1080 or 4k")
+    if res == "4k" and not media.DRAFT:
+        w, h = w * 2, h * 2
+    return f"{w}x{h}"
 
 
 def apply_picks(choices, takes: list[Take], picks: list[str], n_lines: int) -> None:
@@ -259,6 +274,12 @@ def cmd_cut(a: argparse.Namespace) -> None:
     out = Path(a.out)
     out.parent.mkdir(parents=True, exist_ok=True)
 
+    if getattr(a, "resolution", None) == "4k" and not media.DRAFT:
+        fw, fh = (int(x) for x in size_of(a.aspect, "4k").split("x"))
+        small = media.below_frame([s for s in sources if has_video(s)], fw, fh)
+        print("   true 4K: titles, captions and graphics are drawn at 4K"
+              + (f"; these takes are smaller than 4K, so they are enlarged and stay as sharp as they were shot: {', '.join(small[:8])}"
+                 if small else ""))
     print(f"1/5 finding takes in {len(sources)} file(s)")
     pieces: list[tuple[int, float, float]] = []
     lengths = [duration(src) for src in sources]
@@ -406,7 +427,7 @@ def cmd_cut(a: argparse.Namespace) -> None:
         # Cut first (at higher quality), then grade and lay B-roll, music and
         # titles on top; captions go on last.
         base = out.with_name(out.stem + ".base.mp4")
-        render(sources, clips, base, None, size=ASPECTS[a.aspect], fps=fps, room_tone=room_tone, crf=14, voice=a.voice)
+        render(sources, clips, base, None, size=size_of(a.aspect, getattr(a, "resolution", None)), fps=fps, room_tone=room_tone, crf=14, voice=a.voice)
         if getattr(a, "behind", None):  # big words on the wall behind the speaker (cut out, kept in front)
             from .fxrender import apply_spans
 
@@ -465,7 +486,7 @@ def cmd_cut(a: argparse.Namespace) -> None:
         style_.CARD_WORDS = card_words(getattr(a, "caption_words", None))
         style_.BRANDED = _kit() is not None
         font_notes = brand.font_setup((_kit() or {}).get("fonts"))
-        finish_notes = font_notes + finish(base, out, ASPECTS[a.aspect], fps, line_spans(clips), cutaways, music, a.music_lufs,
+        finish_notes = font_notes + finish(base, out, size_of(a.aspect, getattr(a, "resolution", None)), fps, line_spans(clips), cutaways, music, a.music_lufs,
                               music_duck=getattr(a, "music_duck", 12.0), sfx_gain=getattr(a, "sfx_volume", 0.0), title=a.title, end_card=a.end_card,
                               voice_gap=getattr(a, "voice_gap", 10.0), sound_lift=_lift_arg(getattr(a, "sound_lift", None)), caption_places=False if getattr(a, "fixed_captions", False) else None,
                               srt=srt if a.captions and not pop else None,
@@ -485,14 +506,14 @@ def cmd_cut(a: argparse.Namespace) -> None:
         thumb_from = base
     else:
         thumb_from = None
-        render(sources, clips, out, srt if a.captions else None, size=ASPECTS[a.aspect], fps=fps, room_tone=room_tone, voice=a.voice)
+        render(sources, clips, out, srt if a.captions else None, size=size_of(a.aspect, getattr(a, "resolution", None)), fps=fps, room_tone=room_tone, voice=a.voice)
     try:
         from .thumb import make as make_thumb, pick_moment
 
         covered = (set(card_lines) | {x.line for x in list(stats) + list(charts) + list(line_charts) + list(quotes) + maps + timelines}
                    | {n for n, _ in kinetic}
                    | {c.line for c in cutaways})
-        tw, th = (int(x) for x in ASPECTS[a.aspect].split("x"))
+        tw, th = (int(x) for x in size_of(a.aspect, getattr(a, "resolution", None)).split("x"))
         make_thumb(thumb_from or out, pick_moment(line_spans(clips), covered, pushed), out.with_suffix(".thumb.jpg"),
                    a.title or script[0], tw, th, a.accent, a.look if thumb_from else "natural")
     except Exception as e:  # a thumbnail must never cost the cut
@@ -505,7 +526,7 @@ def cmd_cut(a: argparse.Namespace) -> None:
     try:
         from .handoff import write_xml
 
-        alts = write_xml(out.with_suffix(".xml"), out.stem, sources, clips, script, fps, ASPECTS[a.aspect], choices, music)
+        alts = write_xml(out.with_suffix(".xml"), out.stem, sources, clips, script, fps, size_of(a.aspect, getattr(a, "resolution", None)), choices, music)
         print(f"   timeline for Premiere / Resolve: {out.with_suffix('.xml').name}"
               + (f" ({alts} unused take(s) on switched-off tracks, ready to swap in)" if alts else ""))
     except Exception as e:  # the hand-off must never cost the cut
@@ -743,7 +764,8 @@ def cmd_blend(a: argparse.Namespace) -> None:
     out = Path(a.out)
     if out.suffix.lower() not in (".mp4", ".mov", ".webm"):
         out = out.with_name(out.name + ".mp4")
-    shots, settings, plan_path = plan(Path(a.recipe), a.clips, Path(a.music), out, seed=a.seed, in_order=a.in_order)
+    shots, settings, plan_path = plan(Path(a.recipe), a.clips, Path(a.music), out, seed=a.seed, in_order=a.in_order,
+                                      resolution=a.resolution)
     for k, s in enumerate(shots):
         print(f"   {k + 1:>3} {s.length:5.2f}s  {Path(s.clip).name[:20]:20} {s.start:6.2f}s  {s.why}" + (f"  [{', '.join(s.fx)}]" if s.fx else ""))
     print(f"planned {len(shots)} shots, {sum(s.length for s in shots):.1f} s, {settings['aspect']}, look {settings['look']}")
@@ -765,7 +787,7 @@ def cmd_montage(a: argparse.Namespace) -> None:
         shots, settings = mt.load_plan(Path(a.plan))
         if settings.get("look_filter") and settings.get("look"):  # a look read from a reference (alvenus blend)
             LOOKS[settings["look"]] = settings["look_filter"]
-        for k in ("music", "aspect", "look", "title", "accent", "out", "title_style"):
+        for k in ("music", "aspect", "resolution", "look", "title", "accent", "out", "title_style"):
             if getattr(a, k) is None:  # flags typed now win over the plan
                 setattr(a, k, settings.get(k))
     sty = pack(a.style, "aspect", "look", "accent", "title_style", "band")
@@ -813,8 +835,14 @@ def cmd_montage(a: argparse.Namespace) -> None:
             setattr(a, k, settings[k])
     genre.EXTRAS = montage_extras(a, shots)
     mt.BAND = float(a.band) if getattr(a, "band", None) else 0.0
+    if size_of(a.aspect, a.resolution) != ASPECTS[a.aspect]:
+        fw, fh = (int(x) for x in size_of(a.aspect, a.resolution).split("x"))
+        small = media.below_frame([s.clip for s in shots], fw, fh)
+        print("   true 4K: titles and effects are drawn at 4K"
+              + (f"; these clips are smaller than 4K, so they are enlarged and stay as sharp as they were shot: {', '.join(small[:8])}"
+                 + (f" and {len(small) - 8} more" if len(small) > 8 else "") if small else ""))
     print(f"3/3 cutting {len(shots)} shots")
-    mt.render(shots, music, out, ASPECTS[a.aspect], look=a.look, title=a.title, accent=a.accent,
+    mt.render(shots, music, out, size_of(a.aspect, a.resolution), look=a.look, title=a.title, accent=a.accent,
               title_style=a.title_style or sty.get("title_style", "stamp"))
     if not a.draft and not any(s.fx for s in shots):  # flashing found? calm the shots there (no white flash, no zoom kick) and cut again
         try:
@@ -829,10 +857,11 @@ def cmd_montage(a: argparse.Namespace) -> None:
             for k in calm:
                 shots[k].flash, shots[k].pulse = False, 0.0
             print(f"self-review: too much flashing; calmed shot(s) {', '.join(str(k + 1) for k in calm)} and cutting again")
-            mt.render(shots, music, out, ASPECTS[a.aspect], look=a.look, title=a.title, accent=a.accent,
+            mt.render(shots, music, out, size_of(a.aspect, a.resolution), look=a.look, title=a.title, accent=a.accent,
                       title_style=a.title_style or sty.get("title_style", "stamp"))
     plan_path = out.with_suffix(".montage.json")
     mt.save_plan(plan_path, shots, {"music": str(music.resolve()), "out": str(out.resolve()), "aspect": a.aspect,
+                                    "resolution": a.resolution or "1080",
                                     "look": a.look, "title": a.title, "accent": a.accent,
                                     "title_style": a.title_style or sty.get("title_style", "stamp"),
                                     "place": a.place or [], "datestamp": a.datestamp, "letterbox": a.letterbox,
@@ -1018,6 +1047,8 @@ def cmd_make(a: argparse.Namespace) -> None:
     aspect = a.aspect or sb.get("aspect", "16:9")
     if aspect not in ASPECTS:
         raise SystemExit(f"aspect {aspect!r}: choose from {', '.join(sorted(ASPECTS))}")
+    res = a.resolution or sb.get("resolution")
+    size_of(aspect, res)  # a wrong resolution stops here, before anything is drawn
     out = Path(a.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     if a.scene:
@@ -1034,13 +1065,19 @@ def cmd_make(a: argparse.Namespace) -> None:
 
             one["label"] = plain(first["text"])
         print(f"scene {n} on its own, to check it quickly")
-        story.build(one, out, ASPECTS[aspect])
+        story.build(one, out, size_of(aspect, res))
         print(f"wrote {out} ({duration(out):.1f}s) in {time.time() - t0:.0f}s")
         return
     if a.versions:
         return make_versions(sb, style, aspect, out, t0)
-    print(f"building {len(sb['scenes'])} scenes at {aspect}")
-    for n in story.build(sb, out, ASPECTS[aspect]):
+    print(f"building {len(sb['scenes'])} scenes at {aspect}" + (", in true 4K" if size_of(aspect, res) != ASPECTS[aspect] else ""))
+    if size_of(aspect, res) != ASPECTS[aspect]:
+        fw, fh = (int(x) for x in size_of(aspect, res).split("x"))
+        small = media.below_frame([sc.get(k) for sc in sb["scenes"] for k in ("file", "left", "right") if isinstance(sc.get(k), str)], fw, fh)
+        if small:
+            print("   words, graphics and drawings are drawn in 4K; these pictures are smaller than 4K, so they are enlarged "
+                  "and stay as sharp as they were shot: " + ", ".join(small[:8]) + (f" and {len(small) - 8} more" if len(small) > 8 else ""))
+    for n in story.build(sb, out, size_of(aspect, res)):
         print("   " + n)
     fixed: list[str] = []
     asked = [dict(x) for x in sb["scenes"]], sb.get("end_card_seconds")
@@ -1057,7 +1094,7 @@ def cmd_make(a: argparse.Namespace) -> None:
             break
         fixed += changes
         print("self-review: fixing " + "; ".join(changes) + ". Building again.")
-        story.build(sb, out, ASPECTS[aspect])
+        story.build(sb, out, size_of(aspect, res))
     if fixed and doc is not None:  # the fixes go back on the nodes they belong to, in a copy beside the video
         fixed_doc = json.loads(json.dumps(doc))
         ids = [x["id"] for x in nd.scenes_of(fixed_doc)]
@@ -1635,6 +1672,7 @@ def main(argv: list[str] | None = None) -> None:
     c.add_argument("--out", help="output MP4 (an .edl timeline, .srt captions and .notes.md review are written beside it)")
     c.add_argument("--captions", action="store_true", help="burn the script lines in as captions")
     c.add_argument("--aspect", default="16:9", choices=sorted(ASPECTS), help="frame shape: 16:9 wide, 9:16 vertical, 1:1 square, 4:5 feed")
+    c.add_argument("--resolution", choices=RESOLUTIONS, help="1080 (default) or 4k: true 4K, every picture, word and line drawn at 3840 x 2160 (2160 x 3840 tall), not enlarged")
     c.add_argument("--pick", action="append", metavar="LINE=TAKE", help="overrule a pick, e.g. --pick 2=5 or --pick 4=none (repeatable)")
     c.add_argument("--model", default=asr.DEFAULT_MODEL, choices=sorted(asr.MODELS), help="Whisper size (small.en hears better, is slower)")
     c.add_argument("--models", help="Whisper model folder (default ~/.cache/al-venus/whisper-<model>)")
@@ -1716,6 +1754,7 @@ def main(argv: list[str] | None = None) -> None:
     mo.add_argument("--out", help="output MP4")
     mo.add_argument("--plan", help="a .montage.json from an earlier run, edited or not")
     mo.add_argument("--aspect", choices=sorted(ASPECTS), help="default 9:16")
+    mo.add_argument("--resolution", choices=RESOLUTIONS, help="1080 (default) or 4k: true 4K, every picture, word and line drawn at 3840 x 2160 (2160 x 3840 tall), not enlarged")
     mo.add_argument("--length", type=float, help="seconds (default: the whole song)")
     mo.add_argument("--look", choices=sorted(LOOKS), help="default punchy")
     mo.add_argument("--title", help="opening title")
@@ -1800,6 +1839,7 @@ def main(argv: list[str] | None = None) -> None:
     mk.add_argument("--no-mark", action="store_true", help="leave off the small \"Made with Venus\" mark at the end (alvenus mark off: for every video)")
     mk.add_argument("--out", help="output MP4")
     mk.add_argument("--aspect", choices=sorted(ASPECTS), help="overrides the storyboard's aspect")
+    mk.add_argument("--resolution", choices=RESOLUTIONS, help="overrides the storyboard's \"resolution\": " + "1080 (default) or 4k: true 4K, every picture, word and line drawn at 3840 x 2160 (2160 x 3840 tall), not enlarged")
     mk.add_argument("--style", choices=list(PRESETS), help="a style pack: look, colour, transitions and titles (the storyboard's own settings still win)")
     mk.add_argument("--scene", metavar="N", help="build only scene N (or a node file's scene id, like scene3), "
                     "to check a change before building it all")
@@ -1967,6 +2007,7 @@ def main(argv: list[str] | None = None) -> None:
     bl.add_argument("--music", help="your song")
     bl.add_argument("--out", help="output MP4 (the plan, sheet and report are written beside it)")
     bl.add_argument("--in-order", action="store_true", help="use your clips in the order given")
+    bl.add_argument("--resolution", choices=RESOLUTIONS, help="1080 (default) or 4k, kept in the plan for the render: true 4K, drawn at that size, not enlarged")
     bl.add_argument("--render", action="store_true", help="render straight after planning (only once the plan has been approved)")
     bl.add_argument("--seed", type=int, default=0)
     bl.set_defaults(func=cmd_blend)

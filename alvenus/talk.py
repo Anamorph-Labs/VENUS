@@ -267,7 +267,7 @@ def panel_words(words, t0: float, t1: float, pw: int, ph: int, accent: str, emph
                 face = "\\fnInstrument Serif\\i1" if obig else "\\fnInter ExtraBold\\i0"
                 col = f"\\1c{hi}" if obig else f"\\1c{ink}"
                 if i == k:
-                    parts.append(f"{{{face}\\fs{os_:.0f}{col}\\alpha&HFF&\\blur8\\t(0,220,\\alpha&H00&\\blur0)}}{_esc(o.text)}")
+                    parts.append(f"{{{face}\\fs{os_:.0f}{col}\\alpha&HFF&\\blur{max(1, round(8 * min(pw, ph) / 1080))}\\t(0,220,\\alpha&H00&\\blur0)}}{_esc(o.text)}")
                 else:
                     parts.append(f"{{{face}\\fs{os_:.0f}\\alpha&HFF&}}{_esc(o.text)}")
             rows.append(f"Dialogue: 7,{_t(at)},{_t(t1 - t0)},CardText,,0,0,0,,{{\\an1\\q2\\bord0\\shad0\\pos(0,{round(y)})\\fad(0,180)}}"

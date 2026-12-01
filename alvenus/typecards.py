@@ -55,31 +55,37 @@ def _noise(w: int, h: int, rng, octaves=((6, 1.0), (20, 0.5), (60, 0.25))) -> np
 
 def _newsprint(w: int, h: int, rng) -> np.ndarray:
     """Old newspaper, greyed: columns of tiny grey text lines, a few heavy
-    headline bars, fold shadows and grain."""
+    headline bars, fold shadows and grain. Laid out on the 1080p page and drawn at
+    this size, so a 4K card has the same columns and lines, twice as fine."""
+    k = max(1.0, min(w, h) / 1080)
+    W, H = round(w / k), round(h / k)  # the page as laid out at 1080p
     im = Image.new("L", (w, h), 200)
     d = ImageDraw.Draw(im)
-    cols = max(4, w // 260)
-    gap = w // (cols * 14)
-    cw = (w - gap * (cols + 1)) / cols
-    line = max(3, h // 150)
+    cols = max(4, W // 260)
+    gap = W // (cols * 14)
+    cw = (W - gap * (cols + 1)) / cols
+    line = max(3, H // 150)
     for c in range(cols):
         x0 = gap + c * (cw + gap)
-        y = int(rng.integers(0, h // 6))
-        while y < h:
+        y = int(rng.integers(0, H // 6))
+        while y < H:
             if rng.random() < 0.07:  # a headline
                 hh = int(line * rng.uniform(3, 6))
-                d.rectangle([x0, y, x0 + cw * rng.uniform(0.6, 1.0), y + hh], fill=int(rng.uniform(40, 90)))
+                d.rectangle([x0 * k, y * k, (x0 + cw * rng.uniform(0.6, 1.0)) * k, (y + hh) * k], fill=int(rng.uniform(40, 90)))
                 y += hh + line * 2
                 continue
             words_x = x0
             while words_x < x0 + cw:  # a line of "words": short dark dashes
                 ww = rng.uniform(cw * 0.04, cw * 0.18)
-                d.rectangle([words_x, y, min(x0 + cw, words_x + ww), y + line * 0.55], fill=int(rng.uniform(95, 140)))
+                d.rectangle([words_x * k, y * k, min(x0 + cw, words_x + ww) * k, (y + line * 0.55) * k], fill=int(rng.uniform(95, 140)))
                 words_x += ww + line * 0.8
             y += line * 1.6
-        d.line([x0 + cw + gap / 2, 0, x0 + cw + gap / 2, h], fill=120, width=1)
+        d.line([(x0 + cw + gap / 2) * k, 0, (x0 + cw + gap / 2) * k, h], fill=120, width=max(1, round(k)))
     a = np.asarray(im, np.float32) / 255
-    a = a * (0.75 + 0.25 * _noise(w, h, rng)) * (0.92 + 0.08 * rng.random((h, w)))
+    speck = rng.random((H, W))
+    if (W, H) != (w, h):
+        speck = np.asarray(Image.fromarray(speck.astype(np.float32), "F").resize((w, h), Image.NEAREST))
+    a = a * (0.75 + 0.25 * _noise(w, h, rng)) * (0.92 + 0.08 * speck)
     fold = 1 - 0.18 * np.exp(-((np.arange(w)[None, :] - w * rng.uniform(0.3, 0.7)) / (w * 0.02)) ** 2)
     return np.repeat((a * fold)[..., None], 3, 2)
 
@@ -108,8 +114,9 @@ def _paper(w: int, h: int, rng) -> np.ndarray:
     n = _noise(w, h, rng, ((10, 1.0), (40, 0.4)))
     a = 0.84 + 0.06 * n + 0.03 * rng.random((h, w))
     step = max(24, w // 40)
-    a[::step, :] -= 0.05
-    a[:, ::step] -= 0.05
+    for i in range(max(1, round(min(w, h) / 1080))):  # the grid keeps its weight at 4K
+        a[i::step, :] -= 0.05
+        a[:, i::step] -= 0.05
     return np.repeat(a[..., None], 3, 2) * np.array([1.0, 1.0, 0.985])
 
 
@@ -202,7 +209,8 @@ def frames(sc: dict, d: float, w: int, h: int, fps: float, k: int, accent: str):
     tex_kind = sc.get("texture") or {"slam": "newsprint", "date": "red", "scramble": "paper"}[kind]
     tex = texture(tex_kind, w, h, k)
     acc = np.array([int(accent[i:i + 2], 16) for i in (1, 3, 5)], np.float32) / 255
-    rng = np.random.default_rng(77 + k)
+    rng = np.random.default_rng(77 + k)  # the animation's choices: the same at every size
+    grain = np.random.default_rng(91 + k)  # film grain, drawn per pixel (so its draws depend on the size)
     text = str(sc.get("text") or "").strip()
     if kind == "slam":
         word = text.upper()
@@ -244,7 +252,7 @@ def frames(sc: dict, d: float, w: int, h: int, fps: float, k: int, accent: str):
             if wipe and t > d - wipe:
                 cover = _brush(w, h, (t - (d - wipe)) / wipe, 900 + k)
                 img = img * (1 - cover[..., None]) + cover[..., None] * 0.02
-            g = rng.normal(0, 0.035, (h // 2, w // 2)).astype(np.float32)
+            g = grain.normal(0, 0.035, (h // 2, w // 2)).astype(np.float32)
             img = img + np.kron(g, np.ones((2, 2), np.float32))[:h, :w, None]
             yield (np.clip(img, 0, 1) * 255).astype(np.uint8)
     elif kind == "date":
@@ -263,10 +271,10 @@ def frames(sc: dict, d: float, w: int, h: int, fps: float, k: int, accent: str):
             fade = _ease(t / 0.9)
             flick = 0.35 if 0.9 < t < 0.97 else 1.0
             img = img * (1 - m[..., None] * fade) + (m * fade * flick)[..., None] * np.array([0.95, 0.93, 0.9])
-            embers = (rng.random((h // 4, w // 4)) > 0.9995).astype(np.float32)
+            embers = (grain.random((h // 4, w // 4)) > 0.9995).astype(np.float32)
             img = img + np.kron(embers, np.ones((4, 4), np.float32))[:h, :w, None] * acc * 0.9
             img = img * (1 - _ease((t - (d - 0.5)) / 0.5) * 0.9)
-            g = rng.normal(0, 0.03, (h // 2, w // 2)).astype(np.float32)
+            g = grain.normal(0, 0.03, (h // 2, w // 2)).astype(np.float32)
             img = img + np.kron(g, np.ones((2, 2), np.float32))[:h, :w, None]
             yield (np.clip(img, 0, 1) * 255).astype(np.uint8)
     else:  # scramble
@@ -312,7 +320,7 @@ def frames(sc: dict, d: float, w: int, h: int, fps: float, k: int, accent: str):
                 if p < land and rng.random() < 0.25:  # a red slice through the word
                     r = int(rng.integers(h // 3, 2 * h // 3))
                     img[r:r + max(2, h // 120)] = acc
-            g = rng.normal(0, 0.02, (h // 2, w // 2)).astype(np.float32)
+            g = grain.normal(0, 0.02, (h // 2, w // 2)).astype(np.float32)
             img = img + np.kron(g, np.ones((2, 2), np.float32))[:h, :w, None]
             yield (np.clip(img, 0, 1) * 255).astype(np.uint8)
 

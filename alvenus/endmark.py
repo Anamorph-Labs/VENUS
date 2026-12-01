@@ -24,7 +24,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .media import duration, run, video_size
+from .media import deliver, duration, run, video_size
 
 HERE = Path(__file__).with_name("mark")
 SECONDS = 2.0
@@ -100,7 +100,7 @@ def apply(path: str | Path) -> str:
         tmp = Path(d) / path.name
         run(["ffmpeg", "-y", "-v", "error", "-i", str(path), "-loop", "1", "-framerate", "30", "-i", str(logo),
              "-filter_complex", graph, "-map", "[v]", "-map", "0:a?", "-t", f"{total:.3f}",
-             "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-maxrate", "14M", "-bufsize", "28M", "-pix_fmt", "yuv420p",
+             *deliver(w, h, 18),
              "-c:a", "copy", "-movflags", "+faststart", str(tmp)])
         tmp.replace(path)
     return (f"added the small \"Made with Venus\" mark for the last {seconds:.1f} s "

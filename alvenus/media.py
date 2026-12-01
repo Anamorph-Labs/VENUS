@@ -31,6 +31,21 @@ def run(args: list[str]) -> subprocess.CompletedProcess:
     return proc
 
 
+def is_4k(w: int, h: int) -> bool:
+    """A frame of true 4K size (3840 x 2160, 2160 x 3840, or a square or feed shape of that scale)."""
+    return min(w, h) >= 2000
+
+
+def deliver(w: int, h: int, crf: int = 20) -> list[str]:
+    """x264 settings for a finished video. At 1080p: what the platforms ask for, no more.
+    At 4K: a slower, finer encode with room for four times the detail (a 1080p
+    bitrate would smear it back into mush); still within what YouTube asks for 4K."""
+    if is_4k(w, h):
+        return ["-c:v", "libx264", "-preset", "slow", "-crf", str(max(14, crf - 3)), "-maxrate", "45M", "-bufsize", "90M",
+                "-profile:v", "high", "-level:v", "5.1", "-pix_fmt", "yuv420p"]
+    return ["-c:v", "libx264", "-preset", "medium", "-crf", str(crf), "-maxrate", "14M", "-bufsize", "28M", "-pix_fmt", "yuv420p"]
+
+
 def load_audio(path: str | Path, sr: int = 16000, start: float | None = None, end: float | None = None) -> np.ndarray:
     """Decode any audio/video file to mono float32 at `sr` Hz (only start..end, if given)."""
     rng = (["-ss", f"{start:.3f}"] if start is not None else []) + (["-to", f"{end:.3f}"] if end is not None else [])
@@ -72,6 +87,30 @@ def video_size(path: str | Path) -> tuple[int, int] | None:
     if turn is not None and round(abs(float(turn))) % 180 == 90:
         w, h = h, w
     return w, h
+
+
+def below_frame(paths, w: int, h: int) -> list[str]:
+    """The pictures and clips that are smaller than the frame they fill, so they are
+    enlarged to fit it (in a 4K video, footage shot in 1080p). Venus can't add detail
+    the camera didn't record; this says which files those are."""
+    out, seen = [], set()
+    for p in paths:
+        if not p or str(p) in seen or str(p).startswith(("icon:", "scene:")) or not Path(p).is_file():
+            continue
+        seen.add(str(p))
+        try:
+            if Path(p).suffix.lower() in (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"):
+                from PIL import Image
+
+                with Image.open(p) as im:
+                    sw, sh = im.size
+            else:
+                sw, sh = video_size(p) or (0, 0)
+        except Exception:
+            continue
+        if sw and sh and max(w / sw, h / sh) > 1.15:
+            out.append(f"{Path(p).name} ({sw}x{sh})")
+    return out
 
 
 def frame_rate(path: str | Path, default: float = 30.0) -> float:

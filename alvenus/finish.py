@@ -13,7 +13,7 @@ import numpy as np
 
 from .cut import Clip, positions, subtitle_filter
 from .style import LOOKS, ass_filter, write_ass
-from .media import duration, has_video, load_audio, run
+from .media import deliver, duration, has_video, load_audio, run
 
 
 @dataclass
@@ -198,7 +198,7 @@ def finish(
         # The end card sits on the last frame, held, blurred and darkened.
         parts.append(
             f"[{v}]tpad=stop_mode=clone:stop_duration={card:.3f},"
-            f"boxblur=luma_radius=24:luma_power=2:chroma_radius=12:enable='gte(t,{cut_len:.3f})',"
+            f"boxblur=luma_radius={max(1, round(24 * min(w, h) / 1080))}:luma_power=2:chroma_radius={max(1, round(12 * min(w, h) / 1080))}:enable='gte(t,{cut_len:.3f})',"
             f"eq=brightness=-0.18:saturation=0.7:enable='gte(t,{cut_len:.3f})'[pad]"
         )
         v = "pad"
@@ -401,7 +401,7 @@ def finish(
 
     args += [
         "-filter_complex", ";".join(parts), "-map", "[vo]", "-map", "[ao]", "-t", f"{total:.3f}",
-        "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-maxrate", "14M", "-bufsize", "28M", "-pix_fmt", "yuv420p",
+        *deliver(w, h, 20),
         "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(out),
     ]
     run(args)

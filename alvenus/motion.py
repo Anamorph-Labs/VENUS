@@ -41,7 +41,7 @@ def frames_of(path: str, w: int, h: int, fps: float, start: float, d: float):
     """Every frame of `path` from `start` for `d` seconds, covering w x h (rgb, uint8).
     A still repeats; a clip that runs out holds its last frame."""
     n = max(1, round(d * fps))
-    vf = f"fps={fps:g},scale={w}:{h}:force_original_aspect_ratio=increase:flags=bicubic,crop={w}:{h},setsar=1"
+    vf = f"fps={fps:g},scale={w}:{h}:force_original_aspect_ratio=increase:flags={'lanczos' if min(w, h) >= 2000 else 'bicubic'},crop={w}:{h},setsar=1"
     if _still(path):
         img = np.asarray(Image.open(path).convert("RGB"))
         one = cover(img, w, h)
@@ -397,8 +397,13 @@ def _notes_layer(sc, notes, t, w, h, frame, cache):
     return L.done(), (0, 0), settled
 
 
+def hand_notes(sc: dict):
+    """The scene's hand-drawn notes. On a line chart, "notes" are the chart's own pinned labels."""
+    return None if sc.get("type") == "line_chart" else sc.get("notes")
+
+
 def has_overlay(sc: dict) -> bool:
-    return bool(sc.get("stamp") or sc.get("strike") or sc.get("notes"))
+    return bool(sc.get("stamp") or sc.get("strike") or hand_notes(sc))
 
 
 def _paste(frame: np.ndarray, img: Image.Image, xy: tuple[int, int]) -> np.ndarray:
@@ -421,7 +426,7 @@ def overlay(out: Path, sc: dict, d: float, w: int, h: int, fps: float) -> None:
         specs.append((_stamp_at, {"text": s} if isinstance(s, str) else s))
     if sc.get("strike"):
         specs.append((_strike_layer, sc["strike"]))
-    if sc.get("notes"):
+    if hand_notes(sc):
         specs.append((_notes_layer, list(sc["notes"])))
     raw = out.with_name(out.stem + ".under.mp4")
     out.replace(raw)
@@ -780,7 +785,7 @@ def _alive(sc: dict, d: float, w: int, h: int, fps: float, out: Path) -> None:
                         x = (x0 + 0.02 * math.sin(t * 1.3 + sp * 9)) % 1.0
                         r = max(1.0, min(w, h) * 0.003 * (0.5 + sz))
                         dr.ellipse([x * w - r, y * h - r, x * w + r, y * h + r], fill=int(170 + 70 * sp))
-                rain = np.asarray(layer.filter(ImageFilter.GaussianBlur(0.6)), np.float32)[..., None] / 255
+                rain = np.asarray(layer.filter(ImageFilter.GaussianBlur(0.6 * min(w, h) / 1080)), np.float32)[..., None] / 255
                 frame = frame * (1 - rain * 0.8) + 238 * rain * 0.8
             wr.put(np.clip(frame, 0, 255).astype(np.uint8))
     finally:
@@ -800,7 +805,7 @@ def problems(sc: dict, i: int, base: Path) -> list[str]:
         s = sc["strike"]
         if not (isinstance(s, dict) and str(s.get("old", "")).strip() and str(s.get("new", "")).strip()):
             out.append(f"{n}: strike needs {{\"old\": word, \"new\": word}}")
-    if sc.get("notes") is not None:
+    if hand_notes(sc) is not None:
         if not isinstance(sc["notes"], list):
             out.append(f"{n}: notes is a list of {{\"kind\", \"x\", \"y\", ...}}")
         else:

@@ -295,7 +295,8 @@ def _beat_snap(lengths: list[float], music: str | None) -> list[float]:
 
 
 def _cover(w: int, h: int) -> str:
-    return f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1"
+    sharp = ":flags=lanczos" if min(w, h) >= 2000 else ""  # 4K: the finest enlargement of any smaller footage
+    return f"scale={w}:{h}:force_original_aspect_ratio=increase{sharp},crop={w}:{h},setsar=1"
 
 
 def _push(d: float, fps: float, amount: float) -> str:
@@ -438,14 +439,15 @@ def _plain_scene(sc: dict, d: float, w: int, h: int, fps: float, out: Path) -> N
         args = base
         for f in (L, R):
             args += (["-loop", "1"] if _still(f) else ["-ss", f"{float(sc.get('from', 0)):.3f}"]) + ["-t", f"{d + 0.2:.3f}", "-i", f]
-        line = f"drawbox=x={'0' if vertical else 'iw-3'}:y={'ih-3' if vertical else '0'}:w={'iw' if vertical else 3}:h={3 if vertical else 'ih'}:color=white@0.9:t=fill"
+        lw = max(3, round(3 * min(w, h) / 1080))  # the dividing line keeps its weight at any size
+        line = f"drawbox=x={'0' if vertical else f'iw-{lw}'}:y={f'ih-{lw}' if vertical else '0'}:w={'iw' if vertical else lw}:h={lw if vertical else 'ih'}:color=white@0.9:t=fill"
         run(args + ["-filter_complex", f"[0:v]fps={fps:g},{_cover(hw, hh)}{_push(d, fps, 0.05)}[a];[1:v]fps={fps:g},{_cover(hw, hh)}{_push(d, fps, 0.05)},"
                     f"{line}[b];[a][b]{stack}=inputs=2,scale={w}:{h},setsar=1,format=yuv420p[v]", "-map", "[v]"] + enc)
         return
     if media:
         dim = kind in ("title", "text", "quote", "stat") and not sc.get("_verse")  # text over a picture: darken it so the words read
         dark = float(sc.get("darken", 0.22 if dim else 0.0))
-        tail = f",eq=brightness=-{dark:.2f}:saturation=0.75,boxblur=6:1" if dim else (f",eq=brightness=-{dark:.2f}" if dark else "")
+        tail = f",eq=brightness=-{dark:.2f}:saturation=0.75,boxblur={max(1, round(6 * min(w, h) / 1080))}:1" if dim else (f",eq=brightness=-{dark:.2f}" if dark else "")
         push = float(sc.get("push", 0.0 if sc.get("screen") else 0.06 if kind == "image" else 0.04 if kind == "clip" else 0.03))
         if sc.get("_move"):  # its share of the one camera that carries across the cuts (flow.py)
             from .flow import ffmpeg_move

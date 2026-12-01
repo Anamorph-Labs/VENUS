@@ -27,7 +27,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .media import duration, has_video, run, video_size
+from .media import deliver, duration, has_video, run, video_size
 
 SW, SH, AFPS = 96, 54, 4.0  # analysis frame size and samples per second
 VIDEO = {".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi", ".mts"}
@@ -338,8 +338,7 @@ def render(shots: list[Shot], music: Path, out: Path, size: str, fps: float = 30
         run(["ffmpeg", "-nostdin", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(lst), "-i", str(music),
              "-filter_complex", f"[0:v]{vf},fade=t=out:st={total - 0.4:.3f}:d=0.4[v];"
              f"[1:a]atrim=0:{total:.3f},asetpts=PTS-STARTPTS,afade=t=out:st={total - fade:.3f}:d={fade:.3f}[a]",
-             "-map", "[v]", "-map", "[a]", "-t", f"{total:.3f}", "-c:v", "libx264", "-preset", "medium", "-crf", "19", "-maxrate", "14M", "-bufsize", "28M",
-             "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(out)])
+             "-map", "[v]", "-map", "[a]", "-t", f"{total:.3f}", *deliver(w, h, 19), "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(out)])
     finally:
         for f in tmp.glob("*"):
             f.unlink()

@@ -142,6 +142,7 @@ three questions.
 | You need to know | It sets |
 |---|---|
 | Where it will be posted (YouTube, Reels/TikTok/Shorts, Instagram feed, a website) | `--aspect 16:9`, `9:16`, `4:5` or `1:1` |
+| 1080p or true 4K (ask; don't assume) | `--resolution 4k` (`"resolution": "4k"` in a storyboard) |
 | The feel: brisk and punchy, or calm and reflective | pause trimming: `--max-pause 0.4` for brisk, the default 0.6, or `--keep-pauses` for reflective |
 | Will people watch with the sound off (most social feeds) | `--captions` |
 | The rhythm between lines | `--beat` (default 0.25 s) and `--scene-beat` at blank lines (0.9 s); `--no-punch-in` if they dislike zoom cuts |
@@ -773,6 +774,16 @@ want to finish the edit by hand, point them at the `.xml` timeline: Premiere Pro
 media linked, the unused takes on switched-off tracks above each line, and a
 marker per line saying which take was picked and why (the `.edl` is the plain
 fallback).
+
+**True 4K.** `--resolution 4k` on `cut`, `montage`, `make` and `blend` (or
+`"resolution": "4k"` in the storyboard) draws the whole video at 3840 x 2160
+(2160 x 3840 tall): every word, line, chart, drawing and texture is made at that
+size and laid out exactly as at 1080p, then saved with room for the detail. It
+is never a 1080p video enlarged. Footage can't gain detail it wasn't shot with:
+Venus names every clip or photo smaller than 4K when it builds, and those stay as
+sharp as they were shot. Tell the creator that plainly, and suggest 4K clips
+where it matters. Drafts and stills stay small for speed. A 4K build takes longer
+than 1080p (never say how long).
 
 Every finished video (cut, montage, make; never a --draft) ends with a small
 "Made with Venus" mark in the bottom corner for its last two seconds. It is on

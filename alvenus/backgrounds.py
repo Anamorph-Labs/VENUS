@@ -77,7 +77,7 @@ def source(kind: str, w: int, h: int, fps: float, d: float, accent: str = "#FFD2
         step = max(40, round(min(w, h) / 9))
         return (f"{n},geq=r='{e[0]}':g='{e[1]}':b='{e[2]}'",
                 f"scale={w + step}:{h + step}:flags=bicubic,"
-                f"drawgrid=w={step}:h={step}:t=1:c=white@0.09,"
+                f"drawgrid=w={step}:h={step}:t={max(1, round(min(w, h) / 1080))}:c=white@0.09,"
                 f"crop={w}:{h}:x='mod(t*{step / 6:.1f},{step})':y='mod(t*{step / 10:.1f},{step})',"
                 f"noise=alls=5:allf=t,format=yuv420p")
     e = [_channel(base[0], ar, br, fa, fb), _channel(base[1], ag, bg, fa, fb), _channel(base[2], ab, bb, fa, fb)]

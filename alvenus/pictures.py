@@ -330,10 +330,11 @@ def _canvas(paint: str, w: int, h: int, seed: int):
         d = ImageDraw.Draw(out)
         step = max(24, min(w, h) // 18)
         col = tuple(int(c * 0.93) for c in top)
+        lw = max(1, round(min(w, h) / 1080))  # the grid keeps its weight at 4K
         for gx in range(step // 2, w, step):
-            d.line((gx, 0, gx, h), fill=col, width=1)
+            d.line((gx, 0, gx, h), fill=col, width=lw)
         for gy in range(step // 2, h, step):
-            d.line((0, gy, w, gy), fill=col, width=1)
+            d.line((0, gy, w, gy), fill=col, width=lw)
     return out
 
 

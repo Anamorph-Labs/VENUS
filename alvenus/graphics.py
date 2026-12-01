@@ -18,6 +18,11 @@ class LowerThird:
     role: str = ""
 
 
+
+def _u(w: int, h: int, n: float) -> int:
+    """n pixels of the 1080p frame these cards were designed on, at this frame's size (twice as many in 4K)."""
+    return max(1, round(n * min(w, h) / 1080))
+
 def parse_lower_thirds(items: list[str], n_lines: int) -> list[LowerThird]:
     out = []
     for it in items:
@@ -275,7 +280,7 @@ def chart_events(ch: Chart, start: float, end: float, w: int, h: int, accent: st
     if ch.title:
         rows.append(f"Dialogue: 7,{_t(start + 0.1)},{_t(end)},CardText,,0,0,0,,{{\\an7\\pos({left},{round(h * 0.12)})"
                     f"\\fs{round(lab * 1.6)}\\fad(200,200)}}{_esc(ch.title)}")
-    rows.append(_rect(6, start + 0.15, end, left, base + 3, right - left, 3, "&H00808080&", "\\fad(150,200)"))
+    rows.append(_rect(6, start + 0.15, end, left, base + _u(w, h, 3), right - left, _u(w, h, 3), "&H00808080&", "\\fad(150,200)"))
     for i, (name, v) in enumerate(ch.bars):
         x = round(left + slot * i + (slot - bw) / 2)
         bh = max(2, round((base - top) * max(v, 0) / peak))
@@ -284,9 +289,9 @@ def chart_events(ch: Chart, start: float, end: float, w: int, h: int, accent: st
         col = hi if v == peak else grey
         rows.append(_rect(6, start, end, x, base, bw, bh, col, f"\\fscy0\\t({ms0},{ms1},0.5,\\fscy100)\\fad(0,200)"))
         num = f"{v:g}"
-        rows.append(f"Dialogue: 7,{_t(start + t0 + 0.4)},{_t(end)},CardText,,0,0,0,,{{\\an2\\pos({x + bw // 2},{base - bh - 8})"
+        rows.append(f"Dialogue: 7,{_t(start + t0 + 0.4)},{_t(end)},CardText,,0,0,0,,{{\\an2\\pos({x + bw // 2},{base - bh - _u(w, h, 8)})"
                     f"\\fs{val}\\fad(150,200)}}{_esc(num)}")
-        rows.append(f"Dialogue: 7,{_t(start + t0)},{_t(end)},CardText,,0,0,0,,{{\\an8\\pos({x + bw // 2},{base + 14})"
+        rows.append(f"Dialogue: 7,{_t(start + t0)},{_t(end)},CardText,,0,0,0,,{{\\an8\\pos({x + bw // 2},{base + _u(w, h, 14)})"
                     f"\\fs{lab}\\fnInter SemiBold\\1c&H00C8C8C8&\\fad(150,200)}}{_esc(name)}")
     return rows
 
@@ -378,7 +383,7 @@ def line_chart_events(ch: Chart, start: float, end: float, w: int, h: int, accen
     if ch.title:
         rows.append(f"Dialogue: 7,{_t(start + 0.1)},{_t(end)},CardText,,0,0,0,,{{\\an7\\pos({left},{round(h * 0.12)})"
                     f"\\fs{round(lab * 1.6)}\\fad(200,200)}}{_esc(ch.title)}")
-    rows.append(_rect(6, start + 0.15, end, left, base + 3, right - left, 3, "&H00808080&", "\\fad(150,200)"))
+    rows.append(_rect(6, start + 0.15, end, left, base + _u(w, h, 3), right - left, _u(w, h, 3), "&H00808080&", "\\fad(150,200)"))
     area = f"m {round(xs[0])} {base} " + " ".join(f"l {round(x)} {round(y)}" for x, y in zip(xs, ys)) + f" l {round(xs[-1])} {base}"
     rows.append(f"Dialogue: 6,{_t(start)},{_t(end)},Card,,0,0,0,,{{\\an7\\pos(0,0)\\p1\\bord0\\shad0\\1c{hi}\\1a&HC8&{reveal}"
                 f"\\fad(0,200)}}{area}{{\\p0}}")
@@ -436,10 +441,10 @@ def line_chart_events(ch: Chart, start: float, end: float, w: int, h: int, accen
         rows.append(f"Dialogue: 8,{_t(at)},{_t(end)},Card,,0,0,0,,{{\\an7\\pos(0,0)\\p1\\bord0\\shad0\\1c&H00FFFFFF&"
                     f"\\fad(120,200)}}{_dot(xs[i], ys[i], th * 1.3)}{{\\p0}}")
         if i % step == 0 or i == n - 1:
-            rows.append(f"Dialogue: 7,{_t(start + 0.2)},{_t(end)},CardText,,0,0,0,,{{\\an8\\pos({round(xs[i])},{base + 14})"
+            rows.append(f"Dialogue: 7,{_t(start + 0.2)},{_t(end)},CardText,,0,0,0,,{{\\an8\\pos({round(xs[i])},{base + _u(w, h, 14)})"
                         f"\\fs{lab}\\fnInter SemiBold\\1c&H00C8C8C8&\\fad(150,200)}}{_esc(name)}")
         if i == n - 1 or v == max(vals):
-            rows.append(f"Dialogue: 8,{_t(at + 0.05)},{_t(end)},CardText,,0,0,0,,{{\\an2\\pos({round(xs[i])},{round(ys[i] - th * 3)})"
+            rows.append(f"Dialogue: 8,{_t(at + 0.05)},{_t(end)},CardText,,0,0,0,,{{\\an2\\pos({round(xs[i])},{round(ys[i] - 3 * max(4, 0.008 * min(w, h)))})"
                         f"\\fs{round(lab * 1.5)}\\1c{hi if i == n - 1 else '&H00FFFFFF&'}\\bord{max(2, round(lab * 0.14))}\\3c&H00101010&\\fscx80\\fscy80\\t(0,180,\\fscx100\\fscy100)"
                         f"\\fad(100,200)}}{_esc(f'{v:g}')}")
     return rows
@@ -624,7 +629,8 @@ def timeline_events(tl: Timeline, start: float, end: float, w: int, h: int, acce
             half = text_width(text, size, font) / 2
             return round(min(max(x, 0.04 * w + half), 0.96 * w - half))
         up = i % 2 == 0 or not vertical  # on a narrow screen, alternate above and below
-        wy, ty = (y - th * 5, y + th * 5) if up else (y + th * 5, y - th * 5)
+        gap = round(5 * max(4, 0.006 * min(w, h)))  # from the exact thickness, so 4K sits where 1080p does
+        wy, ty = (y - gap, y + gap) if up else (y + gap, y - gap)
         rows.append(f"Dialogue: 8,{_t(t + 0.05)},{_t(end)},CardText,,0,0,0,,{{\\an{2 if up else 8}\\pos({keep_in(when, lab * 1.5)},{wy})"
                     f"\\fs{round(lab * 1.5)}\\1c{col}\\fad(150,200)}}{_esc(when)}")
         if what:
