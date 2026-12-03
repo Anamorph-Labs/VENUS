@@ -144,6 +144,14 @@ class Whisper:
             raise FileNotFoundError(
                 f"Whisper model files missing in {d}: {missing}. Run `python -m alvenus fetch-models --model {name}`."
             )
+        from . import seals
+
+        for f in MODEL_FILES + [FAST_DECODER]:
+            if (d / Path(f).name).exists() and not seals.sound(d / Path(f).name, MODELS[name], f):
+                raise seals.Broken(
+                    f"{Path(f).name} in {d} is not the file Venus expects, so it was not loaded. "
+                    f"Run `alvenus fetch-models --model {name}` to download it again."
+                )
         opts = ort.SessionOptions()
         if threads:
             opts.intra_op_num_threads = threads
@@ -214,20 +222,13 @@ class Whisper:
 
 
 def fetch_models(model_dir: str | Path | None = None, name: str = DEFAULT_MODEL) -> Path:
-    """Download the Whisper ONNX files from Hugging Face (free, one time)."""
-    import urllib.request
+    """Download the Whisper ONNX files from Hugging Face (free, one time); each is checked against its seal."""
+    from . import seals
 
     d = Path(model_dir) if model_dir else default_model_dir(name)
     d.mkdir(parents=True, exist_ok=True)
     for f in MODEL_FILES + [FAST_DECODER]:
-        dest = d / Path(f).name
-        if dest.exists() and dest.stat().st_size > 0:
-            continue
-        url = f"https://huggingface.co/{MODELS[name]}/resolve/main/{f}"
-        print(f"downloading {url}")
-        tmp = dest.with_suffix(dest.suffix + ".part")
-        urllib.request.urlretrieve(url, tmp)  # nosec B310
-        tmp.rename(dest)
+        seals.get(MODELS[name], f, d / Path(f).name)
     return d
 
 

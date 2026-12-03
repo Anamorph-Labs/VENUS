@@ -45,20 +45,10 @@ def model_path(kind: str) -> Path:
 
 
 def fetch(kind: str) -> Path:
-    import urllib.request
+    from . import seals
 
     repo, f, _, mb = MODELS[kind]
-    url = (f"https://github.com/{repo}/releases/download/v0.0.0/{f}" if repo == "danielgatis/rembg"
-           else f"https://huggingface.co/{repo}/resolve/main/{f}")
-    dest = model_path(kind)
-    if dest.exists() and dest.stat().st_size > 0:
-        return dest
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    print(f"downloading the {kind} cut-out model (once; about {mb} MB)")
-    tmp = dest.with_suffix(".part")
-    urllib.request.urlretrieve(url, tmp)  # nosec B310
-    tmp.rename(dest)
-    return dest
+    return seals.get(repo, f, model_path(kind), f"downloading the {kind} cut-out model (once; about {mb} MB)")
 
 
 def _session(kind: str):

@@ -38,18 +38,12 @@ def model_dir() -> Path:
 
 
 def fetch() -> Path:
-    import urllib.request
+    from . import seals
 
     d = model_dir()
-    d.mkdir(parents=True, exist_ok=True)
     for f in FILES:
-        dest = d / Path(f).name
-        if dest.exists() and dest.stat().st_size > 0:
-            continue
-        print(f"downloading {Path(f).name} (once; about {'65' if 'text' in f else '90' if 'vision' in f else '2'} MB)")
-        tmp = dest.with_suffix(dest.suffix + ".part")
-        urllib.request.urlretrieve(f"https://huggingface.co/{REPO}/resolve/main/{f}", tmp)  # nosec B310
-        tmp.rename(dest)
+        mb = "65" if "text" in f else "90" if "vision" in f else "2"
+        seals.get(REPO, f, d / Path(f).name, f"downloading {Path(f).name} (once; about {mb} MB)")
     return d
 
 
