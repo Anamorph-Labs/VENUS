@@ -261,8 +261,10 @@ It writes `reel.blend.jpg` (each reference shot above the shot of theirs that
 answers it, with the effects already on), `reel.blend.md` (where every shot
 comes from and why) and `reel.montage.json`. Look at the sheet, fix what's
 wrong in the plan (a better clip for a shot, a part dropped), **show the person
-the sheet and wait for their yes**, then render with
-`alvenus montage --plan reel.montage.json`.
+the sheet and wait for their yes**, record it with
+`alvenus approve reel.montage.json --by "their name"`, then render with
+`alvenus montage --plan reel.montage.json`. Venus refuses to render a plan that
+is not approved, or that changed after it was.
 
 ### When their words and their wishes disagree
 
@@ -588,7 +590,21 @@ alvenus cut --script script.txt --takes path/to/clips/ --out cut.mp4 --captions 
 ```
 
 `--takes` takes one recording, several files, or a folder (read in name order,
-which is shooting order on phones and cameras). Beside `cut.mp4` it writes:
+which is shooting order on phones and cameras).
+
+**The first run makes no video.** Venus hears the takes, picks one per line and
+stops with the plan: `cut.plan.json`, `cut.notes.md` and `cut.decisions.json`.
+Read the notes (section 5), tell the creator which take each line uses and what
+needs a reshoot, and on their yes:
+
+```sh
+alvenus approve cut.plan.json --by "their name"
+alvenus cut --plan cut.plan.json
+```
+
+Venus cuts only from an approved plan. Any change to it (a pick, a setting, a
+flag typed on top) stops again with the new plan and needs their yes again.
+Beside `cut.mp4` the cut then writes:
 
 - `cut.notes.md`: the second reader's notes (reshoots, things to check, close calls);
 - `cut.decisions.json`: every take with what was heard, its match score, notes,
@@ -751,15 +767,18 @@ the last approval. Show the creator those stills and wait for their OK before
 `alvenus approve` (which refuses while changed scenes are unseen; `--no-stills
 "their words"` only when the creator says to go ahead without them).
 
-Every cut writes `cut.plan.json` beside it: the script, the takes, every setting,
-`picks` (your overrules), `chosen_now` (the take each line used), `broll`, music,
-title and end card. Edit that file, then re-cut from it:
+`cut.plan.json` holds the script, the takes, every setting, `picks` (your
+overrules), `chosen_now` (the take each line used), `broll`, music, title and
+end card. Edit that file, say what changed, and on the creator's yes approve it
+and re-cut from it:
 
 ```sh
+alvenus approve cut.plan.json --by "their name"
 alvenus cut --plan cut.plan.json
 ```
 
-Flags still work and win over the plan (`--plan cut.plan.json --pick 2=5`).
+Flags still work and win over the plan (`--plan cut.plan.json --pick 2=5`); a
+flag that changes the plan writes the new plan and waits for a new approval.
 What Whisper heard is remembered, so a re-cut skips listening;
 `--fresh-listen` forces a new listen.
 
@@ -893,11 +912,20 @@ sudden rise in energy (a drop) gets the most movement, a white flash and a speed
 ramp. Every cut lands on a beat; no moment is used twice; the same clip never
 plays twice in a row. `--seed N` gives another edit of the same material.
 
-It writes `reel.montage.json`: every shot with its clip, start, length, speed
-(`speed_end` for a ramp), `push`, `pulse` and `flash`, and why it was chosen.
-Read it, look at the frames, and change what you would change as an editor (a
-better opening shot, a stronger final image), then `alvenus montage --plan
-reel.montage.json`. Keep the sum of shot lengths the same to stay on the beat.
+**The first run makes no video.** It writes the plan, `reel.montage.json` (every
+shot with its clip, start, length, speed, `speed_end` for a ramp, `push`,
+`pulse` and `flash`, and why it was chosen), and `reel.plan.jpg`, a sheet with a
+frame of every shot in order. Read the plan, look at the sheet, and change what
+you would change as an editor (a better opening shot, a stronger final image).
+Show the creator the sheet, and on their yes:
+
+```sh
+alvenus approve reel.montage.json --by "their name"
+alvenus montage --plan reel.montage.json
+```
+
+Venus renders only an approved plan; a changed plan needs their yes again. Keep
+the sum of shot lengths the same to stay on the beat.
 
 ## 9. Videos from an idea (`alvenus make`)
 
@@ -1364,7 +1392,7 @@ ships, its author is thanked and credited by name (CONTRIBUTING.md has the detai
 - Everything stays on the creator's computer. Never upload their footage or script.
 - Never invent or reword script lines; captions show the script as written.
 - Never send a suggestion, email or post for the creator: give them the link and let them submit it.
-- No video before the creator has seen the storyboard and said yes (`alvenus approve`).
+- No video before the creator has seen the storyboard, or the plan of a cut or a music edit, and said yes (`alvenus approve`).
 - Ask one question that unlocks the edit, not ten notes; point to the exact moment;
   suggest a fix and let the creator decide (CRAFT.md).
 - Never tell the creator how long a render, download or build will take (no "about a minute", no countdowns). Say what is happening, and report when it is done.

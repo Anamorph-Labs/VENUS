@@ -49,6 +49,9 @@ alvenus doctor                          # checks FFmpeg, packages and models
 python examples/fakeshoot.py night2 examples/out   # fake test shoot: 5 clip files (needs FFmpeg with Flite)
 alvenus cut --script examples/night2/script.txt \
   --takes examples/out/clips --out examples/out/cut.mp4 --captions
+# the first run stops with the plan (which take for each line); say yes, then cut:
+alvenus approve examples/out/cut.plan.json --by "your name"
+alvenus cut --plan examples/out/cut.plan.json
 ```
 
 By hand instead of the installer: `pip install .` (Python 3.10+ and [FFmpeg](https://ffmpeg.org/download.html)),
@@ -144,8 +147,9 @@ card sits on the last frame, blurred). Text uses the bundled Inter fonts (SIL Op
 Font License, see `alvenus/fonts/OFL.txt`), so cuts look the same on every computer.
 
 `alvenus scan broll/` looks through a folder of cutaway clips and makes a contact
-sheet with times, so you (or your language model) can choose shots. Every cut also writes a
-`.plan.json` holding every choice; edit it and run `alvenus cut --plan cut.plan.json`.
+sheet with times, so you (or your language model) can choose shots. Every cut starts from a
+`.plan.json` holding every choice. Venus cuts only once you have said yes to it
+(`alvenus approve cut.plan.json --by NAME`, then `alvenus cut --plan cut.plan.json`); edit it and approve again to change the cut.
 What was heard is remembered, so re-cuts skip listening (`--fresh-listen` to redo it).
 Style packs: `alvenus presets` lists them; `--preset reels-punchy`,
 `cinematic-doc`, `explainer`, `podcast-clip`, `calm-story`, `editorial`, `dreamy` or
@@ -216,8 +220,10 @@ Use `--model base.en` for a faster but less careful listen (~290 MB, about 2.5x 
 `alvenus montage --clips shots/ --music song.mp3 --out reel.mp4` cuts a folder of
 clips to a song: every cut on a beat, calm shots with slow push-ins in the quiet
 parts, short shots that kick on each beat in the loud parts, and the strongest
-movement with a flash and a speed ramp on the drop. The shot list is written to
-`reel.montage.json`; edit it and run `alvenus montage --plan reel.montage.json`.
+movement with a flash and a speed ramp on the drop. The first run writes the shot list,
+`reel.montage.json`, and a sheet of every shot, `reel.plan.jpg`, and makes no video yet: look,
+edit if you like, then `alvenus approve reel.montage.json --by NAME` and
+`alvenus montage --plan reel.montage.json`.
 
 Creative edits: `alvenus montage --clips shots/ --music song.mp3 --out reel.mp4
 --style creative-edit` makes the surreal fast reel: a cut every half beat,

@@ -4,6 +4,7 @@ Each release, newest first, in plain words. `alvenus update --check` reads this 
 so keep the heading shape: `## VERSION (DATE)` and one `-` line per change.
 
 ## Coming in the next release
+- No video before your yes, for every kind: `cut`, `montage` and `blend` now stop with their plan first (the take for each line; a sheet with a frame of every shot) and render only after `alvenus approve PLAN --by NAME`, the same as `make`. A changed plan needs a new yes.
 - Studio (in preview) answers only its own page: a request from any other website open in the same browser, or from a website name pointed at your computer, is refused.
 - True 4K: `--resolution 4k` on `cut`, `montage`, `make` and `blend` (or `"resolution": "4k"` in a storyboard) draws every word, line, chart, drawing and texture at 3840 x 2160 (2160 x 3840 tall), laid out exactly as the 1080p video, and saves it with room for the extra detail. It is not a 1080p video enlarged. Venus names any clip or photo smaller than 4K, which stays as sharp as it was shot.
 - Thumbnails start from a brief: Venus draws nothing until your AI has asked you what the video is, where it's posted, the feeling, the words, the picture, your design taste and thumbnails you like, said it back and had your yes (`alvenus thumbnail --new-brief`, then `--brief`). It designs from your answers (shape, light or dark, type, colour, calm or busy, what to keep out) and the notes say which answer led to each choice.

@@ -27,7 +27,7 @@ STRENGTHS = [
     "Draws its own pictures (icons, small drawn scenes, charts, maps, designed pages) when there is no footage.",
     "Uses the creator's brand colours and fonts first, and checks every render against them.",
     "Waits for a clear ask: lays out nothing until the references are read and the creator has agreed to what their AI understood.",
-    "Shows a storyboard and stills first; makes no video until the creator says yes.",
+    "Shows a storyboard and stills first (for a cut or a music edit: the plan of takes or shots); makes no video until the creator says yes.",
     "Runs on the creator's computer: nothing is uploaded.",
 ]
 

@@ -100,6 +100,10 @@ def _abs(p) -> str:
 
 
 def write(path: Path, a, choices, cutaways) -> None:
+    path.write_text(json.dumps(build(a, choices, cutaways), indent=2), encoding="utf-8")
+
+
+def build(a, choices, cutaways) -> dict:
     picks = {}
     for p in a.pick or []:
         line, _, take = p.partition("=")
@@ -144,4 +148,4 @@ def write(path: Path, a, choices, cutaways) -> None:
         "preset": getattr(a, "preset", None), "sound_effects": not getattr(a, "no_sfx", False), "beat_sync": not getattr(a, "no_beat_sync", False), "voice": getattr(a, "voice", "studio"), "reframe": getattr(a, "reframe", "auto"),
         "model": a.model,
     }
-    path.write_text(json.dumps(plan, indent=2), encoding="utf-8")
+    return plan

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import asdict
 import json
 import re
 import sys
@@ -404,6 +405,49 @@ def cmd_cut(a: argparse.Namespace) -> None:
             print("   " + n)
     room_tone = find_room_tone(pieces, picked[0].take.source, lengths[picked[0].take.source]) if picked else None
 
+    heard = {  # every take heard, per line, and why each pick was made
+        "lines": [
+            {
+                "line": c.line + 1,
+                "script": script[c.line],
+                "chosen_take": c.take.index if c.take else None,
+                "reason": c.reason,
+                "candidates": [
+                    {
+                        "take": t.index, "file": sources[t.source].name, "start": round(t.start, 2), "end": round(t.end, 2),
+                        "heard": t.text, "match": round(t.score, 3), "notes": t.notes,
+                        "delivery": vars(t.delivery) if t.delivery is not None else None,
+                    }
+                    for t in c.candidates
+                ],
+            }
+            for c in choices
+        ],
+        "unused": [
+            {"take": t.index, "file": sources[t.source].name, "start": round(t.start, 2), "end": round(t.end, 2),
+             "heard": t.text, "notes": t.notes}
+            for t in takes if t.line is None
+        ],
+    }
+    from . import plangate
+
+    plan_path = Path(a.plan) if getattr(a, "plan", None) else out.with_suffix(".plan.json")
+    yes, why = plangate.approved(plan_path, plan_file.build(a, choices, cutaways))
+    if not yes:  # no cut before the creator has seen the plan and said yes
+        plan_file.write(plan_path, a, choices, cutaways)
+        notes = review_notes(script, choices, takes, sources, total_length(clips))
+        out.with_suffix(".notes.md").write_text(notes, encoding="utf-8")
+        out.with_suffix(".decisions.json").write_text(json.dumps({"sources": [str(x) for x in sources], **heard}, indent=2), encoding="utf-8")
+        print()
+        for c in choices:
+            pick = f"take {c.take.index} ({sources[c.take.source].name})" if c.take else "MISSING"
+            print(f"line {c.line + 1}: {pick:28}  {c.reason}")
+        print("\n" + notes)
+        print(f"planned {total_length(clips):.1f} s from {len(picked)} of {len(script)} lines")
+        plangate.stop("a cut", plan_path, why, [f"the take chosen for each line and the notes ({out.with_suffix('.notes.md')}; every take heard is in {out.with_suffix('.decisions.json').name})"],
+                      f"alvenus cut --plan {plan_path}")
+        return
+    print(f"plan {why}")
     print("5/5 cutting")
     srt = out.with_suffix(".srt")
     # Captions show what was actually said in each chosen take, not the script.
@@ -537,35 +581,14 @@ def cmd_cut(a: argparse.Namespace) -> None:
         "sources": [str(s) for s in sources],
         "output": str(out),
         "seconds_taken": round(time.time() - t0, 1),
-        "lines": [
-            {
-                "line": c.line + 1,
-                "script": script[c.line],
-                "chosen_take": c.take.index if c.take else None,
-                "reason": c.reason,
-                "candidates": [
-                    {
-                        "take": t.index, "file": sources[t.source].name, "start": round(t.start, 2), "end": round(t.end, 2),
-                        "heard": t.text, "match": round(t.score, 3), "notes": t.notes,
-                        "delivery": vars(t.delivery) if t.delivery is not None else None,
-                    }
-                    for t in c.candidates
-                ],
-            }
-            for c in choices
-        ],
+        "lines": heard["lines"],
         "finishing": {
             "broll": [{"line": c.line + 1, "file": str(c.path), "from_second": c.offset} for c in cutaways],
             "music": str(music) if music else None,
             "title": a.title, "end_card": a.end_card, "notes": finish_notes,
         },
-        "unused": [
-            {"take": t.index, "file": sources[t.source].name, "start": round(t.start, 2), "end": round(t.end, 2),
-             "heard": t.text, "notes": t.notes}
-            for t in takes if t.line is None
-        ],
+        "unused": heard["unused"],
     }
-    plan_file.write(out.with_suffix(".plan.json"), a, choices, cutaways)
     out.with_suffix(".decisions.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     review = review_notes(script, choices, takes, sources, total_length(clips))
     if finish_notes:
@@ -579,7 +602,7 @@ def cmd_cut(a: argparse.Namespace) -> None:
         print(f"line {c.line + 1}: {pick:28}  {c.reason}")
     print("\n" + review)
     print(f"wrote {out} ({duration(out):.1f}s) + .edl timeline in {report['seconds_taken']}s")
-    print(f"to change it, edit {out.with_suffix('.plan.json')} and run: alvenus cut --plan {out.with_suffix('.plan.json')}")
+    print(f"to change it, edit {plan_path}, show the creator, approve it again, and run: alvenus cut --plan {plan_path}")
 
 
 def cmd_study(a: argparse.Namespace) -> None:
@@ -773,7 +796,8 @@ def cmd_blend(a: argparse.Namespace) -> None:
     if a.render:
         main(["montage", "--plan", str(plan_path)])
     else:
-        print(f"when it's right: alvenus montage --plan {plan_path}")
+        print(f"when it's right, show the creator the sheet; on their yes: alvenus approve {plan_path} --by NAME, "
+              f"then: alvenus montage --plan {plan_path}")
 
 
 def cmd_montage(a: argparse.Namespace) -> None:
@@ -783,8 +807,11 @@ def cmd_montage(a: argparse.Namespace) -> None:
     draft_mode(a)
     t0 = time.time()
     settings: dict = {}
+    given: set = set()
     if a.plan:
         shots, settings = mt.load_plan(Path(a.plan))
+        given = {k for k in ("music", "aspect", "resolution", "look", "title", "accent", "out", "title_style", "place", "datestamp",
+                             "letterbox", "band", "band_words", "band_end") if getattr(a, k, None) not in (None, [])}
         if settings.get("look_filter") and settings.get("look"):  # a look read from a reference (alvenus blend)
             LOOKS[settings["look"]] = settings["look_filter"]
         for k in ("music", "aspect", "resolution", "look", "title", "accent", "out", "title_style"):
@@ -841,6 +868,32 @@ def cmd_montage(a: argparse.Namespace) -> None:
         print("   true 4K: titles and effects are drawn at 4K"
               + (f"; these clips are smaller than 4K, so they are enlarged and stay as sharp as they were shot: {', '.join(small[:8])}"
                  + (f" and {len(small) - 8} more" if len(small) > 8 else "") if small else ""))
+    from . import plangate
+
+    plan_path = Path(a.plan) if a.plan else out.with_suffix(".montage.json")
+    typed = {"music": str(music.resolve()), "out": str(out.resolve()), "aspect": a.aspect, "resolution": a.resolution or "1080",
+             "look": a.look, "title": a.title, "accent": a.accent, "title_style": a.title_style or sty.get("title_style", "stamp"),
+             "place": a.place or [], "datestamp": a.datestamp, "letterbox": a.letterbox, "band": getattr(a, "band", None),
+             "band_words": getattr(a, "band_words", None), "band_end": getattr(a, "band_end", None)}
+    if a.plan:  # the plan as written, with only what was typed now laid over it
+        typed = {**settings, **{k: v for k, v in typed.items() if k in given}}
+    plan_now = {**typed, "shots": [asdict(s) for s in shots]}
+    yes, why = plangate.approved(plan_path, plan_now)
+    if not yes:  # no music edit before the creator has seen the plan and said yes
+        mt.save_plan(plan_path, shots, typed)
+        genre.EXTRAS, mt.BAND = {}, 0.0
+        for k, s in enumerate(shots):
+            fxs = f"  [{', '.join(s.fx)}]" if s.fx else ""
+            print(f"   {k + 1:>2} {Path(s.clip).name[:22]:22} {s.start:6.2f}s  {s.length:4.2f}s on screen  {s.why}{fxs}")
+        print(f"planned {len(shots)} shots, {sum(s.length for s in shots):.1f} s, {a.aspect}, look {a.look}")
+        sheet = out.with_suffix(".plan.jpg")
+        show = [f"the shots in order ({sheet})"] if plangate.shot_sheet(shots, sheet) else ["the shot list above"]
+        blend_sheet = out.with_suffix(".blend.jpg")
+        if blend_sheet.exists():
+            show.insert(0, f"the reference beside your shots ({blend_sheet})")
+        plangate.stop("a music edit", plan_path, why, show, f"alvenus montage --plan {plan_path}")
+        return
+    print(f"plan {why}")
     print(f"3/3 cutting {len(shots)} shots")
     mt.render(shots, music, out, size_of(a.aspect, a.resolution), look=a.look, title=a.title, accent=a.accent,
               title_style=a.title_style or sty.get("title_style", "stamp"))
@@ -859,14 +912,6 @@ def cmd_montage(a: argparse.Namespace) -> None:
             print(f"self-review: too much flashing; calmed shot(s) {', '.join(str(k + 1) for k in calm)} and cutting again")
             mt.render(shots, music, out, size_of(a.aspect, a.resolution), look=a.look, title=a.title, accent=a.accent,
                       title_style=a.title_style or sty.get("title_style", "stamp"))
-    plan_path = out.with_suffix(".montage.json")
-    mt.save_plan(plan_path, shots, {"music": str(music.resolve()), "out": str(out.resolve()), "aspect": a.aspect,
-                                    "resolution": a.resolution or "1080",
-                                    "look": a.look, "title": a.title, "accent": a.accent,
-                                    "title_style": a.title_style or sty.get("title_style", "stamp"),
-                                    "place": a.place or [], "datestamp": a.datestamp, "letterbox": a.letterbox,
-                                    "band": getattr(a, "band", None), "band_words": getattr(a, "band_words", None),
-                                    "band_end": getattr(a, "band_end", None)})
     genre.EXTRAS = {}
     mt.BAND = 0.0
     for k, s in enumerate(shots):
@@ -877,7 +922,7 @@ def cmd_montage(a: argparse.Namespace) -> None:
     print(self_review(out).strip())
     end_mark(a, out)
     print(f"wrote {out} ({sum(s.length for s in shots):.1f}s) in {time.time() - t0:.0f}s")
-    print(f"to change it, edit {plan_path} and run: alvenus montage --plan {plan_path}")
+    print(f"to change it, edit {plan_path}, show the creator, approve it again, and run: alvenus montage --plan {plan_path}")
 
 
 def cmd_sfx(a: argparse.Namespace) -> None:
@@ -1238,6 +1283,14 @@ def cmd_approve(a: argparse.Namespace) -> None:
 
     p = Path(a.storyboard)
     sb = content(p)
+    from . import plangate
+
+    what = plangate.kind(sb)
+    if what:  # the plan of a cut or a music edit: the creator's yes to the takes or shots it lists
+        rec = approve(p, a.by, a.anyway or a.no_stills or "")
+        print(f"approved by {rec['approved_by']} at {rec['at']}. Now: alvenus {what} --plan {p} "
+              "(any change to the plan needs a new approval)")
+        return
     found = storycheck.check(sb)
     w = storycheck.weak(found)
     if w and not a.anyway:
@@ -1894,7 +1947,7 @@ def main(argv: list[str] | None = None) -> None:
     tg.add_argument("--why", default="", help="the creator's reason, in their words")
     tg.add_argument("--json", action="store_true")
     tg.set_defaults(func=cmd_taste)
-    ap = sub.add_parser("approve", help="record the creator's yes to a storyboard; videos are made only from approved storyboards")
+    ap = sub.add_parser("approve", help="record the creator's yes to a storyboard, or to the plan of a cut or a music edit; videos are made only from approved ones")
     ap.add_argument("storyboard")
     ap.add_argument("--by", required=True, help="who said yes (the creator's name)")
     ap.add_argument("--anyway", metavar="REASON", help="approve although the story check finds weak points, with the creator's reason")

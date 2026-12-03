@@ -23,7 +23,7 @@ Venus is made by Anamorph Labs (https://anamorphlabs.com). It is free to use for
 - Venus is driven by the creator's own AI assistant. The assistant reads Venus's guide (AGENTS.md) and craft guide (CRAFT.md), which teach it to read a cut like an editor and a story like a second reader.
 - The AI never guesses context: it asks, and marks guesses as guesses.
 - Venus waits for a clear ask: it lays out nothing until every reference has been read shot by shot and the creator has agreed to what their AI understood.
-- The creator reads and approves the storyboard before any video is made.
+- The creator reads and approves the storyboard (for a cut or a music edit: the plan of takes or shots) before any video is made.
 
 ## What Venus doesn't do
 

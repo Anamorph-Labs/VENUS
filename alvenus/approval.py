@@ -51,6 +51,9 @@ def content(path: Path) -> dict:
 
 
 def fingerprint(sb: dict) -> str:
+    if isinstance(sb, dict) and "takes" in sb and "picks" in sb and "scenes" not in sb:
+        # a cut plan: "chosen_now" records what the last cut used; the choices are "picks" and the settings
+        sb = {k: v for k, v in sb.items() if k != "chosen_now"}
     return hashlib.sha256(json.dumps(_clean(sb), sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
 
 
