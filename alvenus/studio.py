@@ -953,6 +953,32 @@ def placeholder(sc: dict, n: int, w: int, h: int, out: Path) -> None:
     img.save(out, quality=90)
 
 
+def _ours(h) -> bool:
+    """Is this request from Studio's own page? Studio listens only on this computer, but any website
+    open in the same browser can still send it requests. So: the address asked for must be Studio's own
+    (a website's name pointed at this computer is refused), and anything that reads or changes the video
+    must come from Studio's page, not from another site."""
+    port = h.server.server_address[1]
+    own = {f"127.0.0.1:{port}", f"localhost:{port}"}
+    if (h.headers.get("Host") or "").strip().lower() not in own:
+        return False
+    if h.command == "GET" and not urlparse(h.path).path.startswith("/api/"):
+        return True  # the page itself and its fonts: opening Studio from a link is fine
+    origin = h.headers.get("Origin")
+    if origin is not None and urlparse(origin).netloc.lower() not in own:
+        return False
+    return (h.headers.get("Sec-Fetch-Site") or "same-origin").lower() in ("same-origin", "none")
+
+
+def _refuse(h) -> None:
+    body = b'{"error": "Studio only takes requests from its own page"}'
+    h.send_response(403)
+    h.send_header("Content-Type", "application/json")
+    h.send_header("Content-Length", str(len(body)))
+    h.end_headers()
+    h.wfile.write(body)
+
+
 def home_handler(folder: Path):
     """Studio with no file open: the welcome page, with the "Describe your video" box and the videos in this folder."""
     page = (Path(__file__).with_name("studio_home.html")).read_text(encoding="utf-8")
@@ -981,6 +1007,8 @@ def home_handler(folder: Path):
             self._send(code, json.dumps(obj).encode(), "application/json")
 
         def do_GET(self):
+            if not _ours(self):
+                return _refuse(self)
             u = urlparse(self.path)
             if u.path == "/":
                 return self._send(200, page.encode(), "text/html; charset=utf-8")
@@ -1001,6 +1029,8 @@ def home_handler(folder: Path):
             self._json({"error": "not found"}, 404)
 
         def do_POST(self):
+            if not _ours(self):
+                return _refuse(self)
             u = urlparse(self.path)
             n = int(self.headers.get("Content-Length") or 0)
             body = json.loads(self.rfile.read(n) or b"{}")
@@ -1071,6 +1101,8 @@ def handler(st: Studio):
             self._send(200, p.read_bytes(), kind)
 
         def do_GET(self):
+            if not _ours(self):
+                return _refuse(self)
             u = urlparse(self.path)
             q = {k: v[0] for k, v in parse_qs(u.query).items()}
             try:
@@ -1137,6 +1169,8 @@ def handler(st: Studio):
             self._json({"error": "not found"}, 404)
 
         def do_POST(self):
+            if not _ours(self):
+                return _refuse(self)
             u = urlparse(self.path)
             n = int(self.headers.get("Content-Length") or 0)
             if u.path == "/api/upload":  # a dropped or picked file arrives as the raw body, its name in a header

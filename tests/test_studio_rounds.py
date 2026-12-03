@@ -192,5 +192,58 @@ class StackRows(unittest.TestCase):
             self.assertIn(k, schema()["words"])
 
 
+class OwnPageOnly(unittest.TestCase):
+    """Studio answers its own page, and nobody else: not another website open in the same browser."""
+
+    def setUp(self):
+        import threading
+        from http.server import ThreadingHTTPServer
+
+        from alvenus.studio import home_handler
+
+        self.dir = tempfile.TemporaryDirectory()
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), home_handler(Path(self.dir.name)))
+        self.port = self.srv.server_address[1]
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def tearDown(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+        self.dir.cleanup()
+
+    def ask(self, method, path, **headers):
+        import http.client
+
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        c.putrequest(method, path, skip_host=True)
+        headers.setdefault("Host", f"127.0.0.1:{self.port}")
+        if method == "POST":
+            headers["Content-Length"] = "2"
+        for k, v in headers.items():
+            c.putheader(k.replace("_", "-"), v)
+        c.endheaders(b"{}" if method == "POST" else None)
+        r = c.getresponse()
+        r.read()
+        c.close()
+        return r.status
+
+    def test_its_own_page_is_answered(self):
+        own = f"http://127.0.0.1:{self.port}"
+        self.assertEqual(self.ask("GET", "/"), 200)
+        self.assertEqual(self.ask("GET", "/api/home", Sec_Fetch_Site="same-origin"), 200)
+        self.assertEqual(self.ask("GET", "/api/home", Host=f"localhost:{self.port}"), 200)
+        self.assertNotEqual(self.ask("POST", "/api/open", Origin=own, Sec_Fetch_Site="same-origin"), 403)
+
+    def test_another_website_is_refused(self):
+        self.assertEqual(self.ask("POST", "/api/open", Origin="https://example.com"), 403)
+        self.assertEqual(self.ask("POST", "/api/open", Sec_Fetch_Site="cross-site"), 403)
+        self.assertEqual(self.ask("POST", "/api/open", Origin="null"), 403)
+        self.assertEqual(self.ask("GET", "/api/home", Sec_Fetch_Site="cross-site"), 403)
+
+    def test_a_website_name_pointed_at_this_computer_is_refused(self):
+        self.assertEqual(self.ask("GET", "/", Host=f"evil.example:{self.port}"), 403)
+        self.assertEqual(self.ask("GET", "/api/home", Host="evil.example"), 403)
+
+
 if __name__ == "__main__":
     unittest.main()
