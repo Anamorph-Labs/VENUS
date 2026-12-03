@@ -18,7 +18,7 @@ and you are thanked by name.
    `alvenus/addons/`.
 3. **Code is never added to Venus directly.** Pull requests go to a separate
    holding area (the `community` branch), never into the main code, even after a
-   proposal is accepted. Every proposal is scanned automatically: the full test
+   proposal is accepted. Every proposal is scanned by Anamorph Labs before it is considered: the full test
    suite, a test render, three security scanners, a check for leaked passwords and
    keys, a check of every library and licence, and the add-on rules. The main code
    can only be changed by Anamorph Labs.
