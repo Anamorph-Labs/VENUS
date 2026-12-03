@@ -317,6 +317,37 @@ def kinds_of(fr: np.ndarray, prev_last: np.ndarray | None) -> tuple[list[str], d
     return k, facts
 
 
+def held_of(fr: np.ndarray) -> dict | None:
+    """A frozen subject with pictures flipping behind it (the RAPID edit): part of the frame holds
+    still from frame to frame while another part keeps changing. Counts the changes behind it.
+    The shape of the window they show through (a strip, a slash, a circle...) is not named: the
+    pixels can't tell it apart from a push-in or two pictures alike, so the agent reads it from the
+    sheet. None when the shot is ordinary."""
+    n = len(fr)
+    if n < 8:
+        return None
+    g = fr.astype(np.float32).mean(axis=3)
+    d = np.abs(np.diff(g, axis=0))  # n-1 x h x w
+    still = (d < 8).mean(axis=0) >= 0.8  # quiet in nearly every frame: the held subject (and what is frozen around it)
+    if still.mean() < 0.06:
+        return None
+    moving = ~still
+    if moving.mean() < 0.03:
+        return None
+    busy = [float(d[k][moving].mean()) for k in range(n - 1)]
+    flips = [k for k, b in enumerate(busy) if b > 18]
+    if len(flips) < max(3, (n - 1) // 6):
+        return None
+    every = round((n - 1) / max(1, len(flips)), 1)
+    return {"changes": len(flips), "every_frames": every,
+            "held_share": round(float(still.mean()), 2), "_still": still}
+
+
+def _same_hold(a: np.ndarray, b: np.ndarray) -> bool:
+    inter = float((a & b).sum())
+    return inter / max(1.0, float((a | b).sum())) > 0.45
+
+
 def motion_of(fr: np.ndarray, fps: float) -> dict:
     g = fr.astype(np.float32).mean(axis=3)
     n = len(g)
@@ -558,6 +589,26 @@ def read(path: Path, out_dir: Path | None = None, see: bool = True, say=print) -
                       "kinds": kinds, **facts, "light": round(float(_luma(mid).mean()), 1),
                       "colours": [colour_name(h) for h, s in pal if s > 0.12], "palette": pal,
                       "motion": motion_of(seg, fps), "enters": "dissolve" if a in mixes else "cut"})
+        held = held_of(seg)
+        if held:
+            shots[-1]["held"] = held
+    # A pose often spans several shots (a flip big enough to read as a cut). Shots in a row that
+    # hold the same part of the frame are one pose (the same pose number).
+    k, pose = 0, 0
+    while k < len(shots):
+        if not shots[k].get("held"):
+            k += 1
+            continue
+        j = k + 1
+        while j < len(shots) and shots[j].get("held") and _same_hold(shots[j - 1]["held"]["_still"], shots[j]["held"]["_still"]):
+            j += 1
+        pose += 1
+        for x in shots[k:j]:
+            x["held"]["pose"] = pose
+        k = j
+    for x in shots:
+        if x.get("held"):
+            x["held"].pop("_still", None)
     if see:
         say(f"   looking at {len(shots)} shots with CLIP")
         pics = [fr[(bounds[k] + bounds[k + 1]) // 2] for k in range(len(shots))]
@@ -583,7 +634,9 @@ def read(path: Path, out_dir: Path | None = None, see: bool = True, say=print) -
     reading = {
         "version": VERSION, "file": str(path.resolve()), "name": path.stem, "seconds": round(length, 2),
         "frame": {"size": f"{w0}x{h0}", "shape": _shape(w0, h0) if w0 else "", "fps": round(fps, 2)},
-        "shots_count": len(shots), "usual_shot_seconds": round(float(np.median(sec)), 3) if sec else 0,
+        "shots_count": len(shots), "picture_changes": len(shots) + sum(x.get("held", {}).get("changes", 0) for x in shots),
+        "held_shots": sum(1 for x in shots if x.get("held")),
+        "held_poses": len({x["held"]["pose"] for x in shots if x.get("held")}), "usual_shot_seconds": round(float(np.median(sec)), 3) if sec else 0,
         "shortest_shot_seconds": round(min(sec), 3) if sec else 0, "longest_shot_seconds": round(max(sec), 3) if sec else 0,
         "cuts": cut_times, "parts": parts, "ending": ending(shots, music, length), "music": music, "shots": shots,
     }
@@ -730,6 +783,10 @@ def report(r: dict) -> str:
     lines = [f"# Reading of {r['name']}", "", r["in_one_line"], "",
              f"Frame: {r['frame']['shape']} ({r['frame']['size']}, {r['frame']['fps']} fps). "
              f"{r['shots_count']} shots; usually {r['usual_shot_seconds']:.2f} s, from {r['shortest_shot_seconds']:.2f} s to {r['longest_shot_seconds']:.2f} s.",
+             *([f"Held subject: {r.get('held_poses', 0)} pose(s) over {r['held_shots']} shot(s); the subject is frozen while the picture behind it keeps changing, "
+                f"so the eye sees {r['picture_changes']} picture changes in all, not {r['shots_count']}. Each is marked "
+                "\"held\" below with how many changes and how often (pose N: shots in a row holding the same subject). The window "
+                "they show through (a strip, a slash, a circle, boxes) is not measured: look at the shots sheet and name it yourself.", ""] if r.get("held_shots") else []),
              f"Every shot, numbered: {Path(r['_files'][2]).name if r.get('_files') else r['name'] + '.shots.jpg'}", ""]
     if m:
         bits = []
@@ -768,6 +825,10 @@ def report(r: dict) -> str:
             inside = (", ".join(s.get("subject", [])) + f" ({round(s['subject_sure'] * 100)}%)") if s.get("subject") else "unclear"
         else:
             inside = ""
+        if s.get("held"):
+            hd = s["held"]
+            what = (what if what != "-" else "") + (", " if what not in ("-", "") else "") + \
+                f"held subject (pose {hd.get('pose', '?')}), {hd['changes']} changes behind (every {hd['every_frames']} frames)"
         inside += (f"; {s['framing']}" if s.get("framing") else "") + (f"; {s['medium']}" if s.get("medium") else "")
         lines.append(f"| {s['n']} | {s['start']:.2f} | {s['seconds']:.2f} s ({s['frames']}f) | {what} | {inside or '-'} | "
                      f"{int(s['light'])}, {', '.join(s['colours'])} | {s['motion'].get('camera', '')} |")

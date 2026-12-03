@@ -421,6 +421,26 @@ hook and the payoff full frame unless the payoff *is* a number.
   --out x.mp4`; a subject lifted off its background for any editor:
   `alvenus cutout clip.mp4 --out subject.mov` (person, object or plain
   background; free models fetched once, run on the computer).
+- **RAPID** (preset `rapid`, or `montage --rapid`): the frozen-subject reel.
+  Each pose holds a person or object perfectly still (cut out from one frame)
+  while other clips flip behind it every frame or two, seen through a window
+  that grows, shrinks or holds: full frame, a strip, a slash, a band, a
+  rectangle, a circle or stacked boxes, each shape used before any repeats.
+  Poses come in on a stepped white outline of the new subject (or one sliding
+  in from the side); one plain breather shot comes in on broken shards; the
+  ending calms down with two longer shots that arrive in boxes, then in white
+  steps. Each pose is moved so its face lands where the last one's was.
+  Pictures and clips with a clear subject become poses (people first); every
+  clip also feeds the flipping. `--turn 90` (or -90) turns wide clips on their
+  side to fill a tall frame. Every pose's window, timing and clips are in the
+  plan (`fx: ["rapid"]`, `fxo`, `into`, `turn`): `alvenus fx --list` explains
+  each setting. It flashes a great deal: tell the creator to add a
+  flashing-lights warning when they post it.
+  Reading one: `alvenus read` marks a **held subject** on each such shot, groups
+  shots holding the same subject into poses, and counts every picture change
+  behind it (so the true pace shows: hundreds of changes, not dozens of cuts).
+  It does not name the window's shape: look at the shots sheet and say it
+  yourself.
 
 ### Stamps, strikes, hand-drawn notes, cards and living stills (`make`)
 

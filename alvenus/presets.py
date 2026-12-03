@@ -113,6 +113,15 @@ PRESETS: dict[str, dict] = {
         "scene_beat": 0.3, "look": "natural", "transition": "glitch", "transition_seconds": 0.3, "music_lufs": -16.0,
         "background": "aurora", "title_style": "stamp", "accent": "#FFD54A", "creative": True,
     },
+    "rapid": {
+        "about": "RAPID: the frozen-subject reel. Each pose of the subject is cut out and held still while other clips flip "
+                 "behind it every frame or two, through a strip, a slash, a band, a shrinking rectangle or circle; the next "
+                 "pose steps in as a white outline, face on face; one plain breather shot, a calm two-shot ending. "
+                 "Best with montage. It flashes a lot: post it with a flashing-lights warning.",
+        "aspect": "9:16", "captions": False, "caption_style": "pop", "max_pause": 0.3, "beat": 0.1,
+        "scene_beat": 0.3, "look": "natural", "transition": "cut", "music_lufs": -16.0,
+        "background": "dark", "title_style": "stamp", "accent": "#FFD54A", "rapid": True,
+    },
     "trailer": {
         "about": "Film trailer / title tease: storyboard 'slam' cards (huge cropped credit words over old newsprint or red paint, "
                  "a light sweeping across, settling small, wiped off by a black brush stroke), a 'date' card over red smoke, "

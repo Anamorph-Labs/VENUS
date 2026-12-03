@@ -49,7 +49,11 @@ ENTRY = ["starburst", "smear", "burst", "pixel"]
 
 
 def first_frame(clip: str, at: float, size: int = 160) -> np.ndarray | None:
-    raw = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-ss", f"{max(0.0, at):.3f}", "-i", clip, "-frames:v", "1",
+    from .montage import IMAGES
+
+    # A picture has one frame: seeking into it (even to 0) gives nothing back for a JPEG.
+    seek = [] if Path(clip).suffix.lower() in IMAGES else ["-ss", f"{max(0.0, at):.3f}"]
+    raw = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", *seek, "-i", clip, "-frames:v", "1",
                           "-vf", f"scale={size}:{size}:force_original_aspect_ratio=decrease,pad={size}:{size}:-1:-1:color=0x808080@0",
                           "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True).stdout
     if len(raw) < size * size * 3:

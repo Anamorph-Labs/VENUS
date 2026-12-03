@@ -130,6 +130,8 @@ class Shot:
     frame: list | None = None  # [zoom, x, y]: reframed to line up with the shot before (a match cut)
     fx: list = field(default_factory=list)  # creative effects, in order (see fx.py), e.g. ["solid", "speedlines"]
     fxo: dict = field(default_factory=dict)  # their settings, e.g. {"copies": 3, "size": 0.22}
+    into: str = ""  # how it comes in over the shot before: outline, outline-edge, shards, boxes, steps (see rapid.py)
+    turn: int = 0  # 90 or -90: a wide clip turned on its side to fill a tall frame
 
     def source_length(self) -> float:
         s1 = self.speed if self.speed_end is None else self.speed_end
@@ -253,6 +255,14 @@ def _shot_filter(sh: Shot, src_size, w: int, h: int, fps: float, look: str, refr
         acc = (s1 - s0) / d
         timing = f"setpts=((-{s0:.4f}+sqrt({s0 * s0:.5f}+2*({acc:.5f})*(PTS-STARTPTS)*TB))/({acc:.5f}))/TB"
     sw, sh_ = src_size
+    turned = ""
+    if sh.turn:
+        from .rapid import _turn_vf
+
+        turned = _turn_vf(sh.turn)
+        if int(sh.turn) in (90, -90, 270):
+            sw, sh_ = sh_, sw
+            reframe = None
     if BAND:  # the ultra-wide band: the whole width of the shot in a thin strip, black above and below
         bh = 2 * round(w / BAND / 2)
         fit = f"scale={w}:{bh}:force_original_aspect_ratio=increase,crop={w}:{bh},pad={w}:{h}:0:(oh-ih)/2:black"
@@ -263,7 +273,7 @@ def _shot_filter(sh: Shot, src_size, w: int, h: int, fps: float, look: str, refr
         fit = f"crop={cw}:{sh_}:x='{crop_x(reframe, sw, cw)}':y=0,scale={w}:{h}"
     else:
         fit = f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}"
-    vf = f"{timing},fps={fps:g},{fit},setsar=1"
+    vf = f"{timing},fps={fps:g},{turned}{fit},setsar=1"
     if sh.frame:
         from .matchcut import reframe_filter
 
@@ -304,7 +314,7 @@ def render(shots: list[Shot], music: Path, out: Path, size: str, fps: float = 30
         track = None
         sw, shh = sizes[sh.clip]
         still = Path(sh.clip).suffix.lower() in IMAGES
-        if reframe_wide and not still and sw / max(shh, 1) > 1.15 * w / h:
+        if reframe_wide and not still and not sh.turn and "rapid" not in sh.fx and sw / max(shh, 1) > 1.15 * w / h:
             from .reframe import track as follow
             track = follow(Path(sh.clip), sh.start, sh.start + need)
         src = ["-loop", "1", "-framerate", f"{fps:g}", "-t", f"{need:.3f}", "-i", sh.clip] if still else \
@@ -318,11 +328,23 @@ def render(shots: list[Shot], music: Path, out: Path, size: str, fps: float = 30
 
             raw = tmp / f"r{k:04d}.mp4"
             dest.rename(raw)
-            apply_file(raw, dest, sh.fx, sh.fxo, seed=k)
+            opts = sh.fxo
+            if "rapid" in sh.fx:  # the clips flipping behind get the same turn and look as the shot
+                from .learnstyle import matched
+                from .style import LOOKS
+
+                opts = {**sh.fxo, "turn": sh.turn, "_grade": matched(look, sh.clip) or LOOKS.get(look) or ""}
+            apply_file(raw, dest, sh.fx, opts, seed=k)
 
     try:
         with ThreadPoolExecutor(max(1, min(3, (os.cpu_count() or 2) - 1))) as pool:
             list(pool.map(one, range(len(shots))))
+        for k in range(1, len(shots)):  # how each shot comes in over the last frame of the one before
+            if shots[k].into and shots[k].into != "cut":
+                from .rapid import into_file
+
+                into_file(shots[k].into, tmp / f"s{k - 1:04d}.mp4", tmp / f"s{k:04d}.mp4", fps, seed=k,
+                          cutout=str(shots[k].fxo.get("cutout", "auto")))
         lst = tmp / "shots.txt"
         lst.write_text("".join(f"file 's{k:04d}.mp4'\n" for k in range(len(shots))), encoding="utf-8")
         vf = "null"
@@ -350,7 +372,8 @@ def save_plan(path: Path, shots: list[Shot], settings: dict) -> None:
         "_how_to_use": "Change any shot (clip, start second, length, speed, speed_end for a ramp, push, flash) or "
                        "the settings, then run: alvenus montage --plan THIS_FILE. Shot lengths follow the music's beat; "
                        "keep their sum the same to stay on the beat. Creative edits: each shot's fx lists its effects in order and "
-                       "fxo their settings (see: alvenus fx --list).",
+                       "fxo their settings (see: alvenus fx --list). RAPID edits: \"into\" is how a shot comes in (outline, "
+                       "outline-edge, shards, boxes, steps, cut) and \"turn\" (90 or -90) turns a wide clip to fill a tall frame.",
         **settings, "shots": [asdict(s) for s in shots]}, indent=2), encoding="utf-8")
 
 

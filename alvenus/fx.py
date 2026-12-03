@@ -50,11 +50,14 @@ Shapes
   dots        the picture becomes glowing dots that scatter and (with
               shape=infinity|heart|circle|any text) gather into a shape
   arrows      hand-drawn arrows pop in around the frame, one per beat
+Frozen subject (RAPID)
+  rapid*      see below
 Interviews
   behind      big condensed words stacked behind the speaker (words=IDEAL MOMENT,
               repeat=3, accent=#C8102E): the person stays in front, the words
               land a line at a time like a poster on the wall behind them
 """
+
 
 from __future__ import annotations
 
@@ -64,13 +67,17 @@ from pathlib import Path
 
 import numpy as np
 
+from .rapid import HELP as _RAPID_HELP
+
+__doc__ = (__doc__ or "").replace("  rapid*      see below", "  " + _RAPID_HELP)
+
 FONT_DIR = Path(__file__).parent / "fonts"
 
-NEEDS_CUTOUT = {"silhouette", "glow", "solid", "speedlines", "pop", "words", "behind"}
+NEEDS_CUTOUT = {"silhouette", "glow", "solid", "speedlines", "pop", "words", "behind", "rapid"}
 EFFECTS = ("silhouette", "glow", "solid", "speedlines", "pop", "words",
            "strobe-light", "burst", "starburst", "lightning", "sparks", "burn", "endstrobe",
            "sketch", "blueprint", "chalk", "flick", "negative", "xray", "poster", "pixel", "repeat", "strip", "smear",
-           "dots", "arrows", "behind", "mono", "fill")
+           "dots", "arrows", "behind", "mono", "fill", "rapid")
 
 
 def hexrgb(s: str) -> np.ndarray:
@@ -864,8 +871,14 @@ RUN = {
     "burn": burn, "endstrobe": endstrobe,
     "sketch": _look("sketch"), "blueprint": _look("blueprint"), "chalk": _look("chalk"), "flick": flick,
     "negative": negative, "xray": xray, "poster": poster, "pixel": pixel, "repeat": repeat, "strip": strip, "smear": smear,
-    "dots": dots, "arrows": arrows, "mono": mono, "fill": fill,
+    "dots": dots, "arrows": arrows, "mono": mono, "fill": fill, "rapid": lambda s: _rapid_run(s),
 }
+
+
+def _rapid_run(s: Shot) -> None:
+    from .rapid import run
+
+    run(s)
 
 
 def parse(spec: str | list) -> list[str]:

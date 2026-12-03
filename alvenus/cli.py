@@ -837,8 +837,23 @@ def cmd_montage(a: argparse.Namespace) -> None:
         tempo = 60 / (beats[1] - beats[0]) if len(beats) > 1 else 0
         print(f"   {tempo:.0f} beats a minute, {len(beats)} beats; quiet parts {sum(e < 0.4 for e in energy)}, loud {sum(e >= 0.75 for e in energy)}")
         creative = bool(getattr(a, "creative", False) or (a.style and preset_defaults(a.style).get("creative")))
-        shots = mt.plan(infos, beats, energy, down, total, seed=a.seed, fast=creative,
-                         in_order=getattr(a, "in_order", False))
+        rapid = bool(getattr(a, "rapid", False) or (a.style and preset_defaults(a.style).get("rapid")))
+        if rapid:
+            from . import rapid as rp
+
+            aw, ah = (int(x) for x in ASPECTS[a.aspect or "9:16"].split("x"))
+            shots = rp.plan(infos, beats, total, seed=a.seed, turn=getattr(a, "turn", None) or 0, aspect=aw / ah)
+            poses = [s for s in shots if s.fx]
+            print(f"   RAPID: {len(poses)} poses held still with clips flipping behind "
+                  f"({', '.join(dict.fromkeys(s.fxo.get('window', 'full') for s in poses))}), "
+                  f"{sum(1 for s in shots if not s.fx) } plain shots; it flashes a lot: post it with a flashing-lights warning")
+            creative = False
+        else:
+            shots = mt.plan(infos, beats, energy, down, total, seed=a.seed, fast=creative,
+                            in_order=getattr(a, "in_order", False))
+            if getattr(a, "turn", None):
+                for s in shots:
+                    s.turn = a.turn
         if getattr(a, "match_cut", False):
             from .matchcut import order_shots
 
@@ -1829,6 +1844,10 @@ def main(argv: list[str] | None = None) -> None:
     mo.add_argument("--words", help="creative edit: words set behind the subject of one shot, e.g. \"HIGHS AND LOWS\"")
     mo.add_argument("--shape", help="creative edit: the last shot turns to dots that gather into this shape "
                     "(infinity, heart, circle, or any short text)")
+    mo.add_argument("--rapid", action="store_true", help="the RAPID cut: each pose of the subject held still while other clips "
+                    "flip behind it through growing and shrinking shapes, white outlines between poses (also: --style rapid)")
+    mo.add_argument("--turn", type=int, choices=[90, -90], help="turn wide clips on their side to fill a tall frame "
+                    "(90 = a quarter turn clockwise)")
     mo.add_argument("--seed", type=int, default=0, help="a different number gives a different edit of the same material")
     mo.set_defaults(func=cmd_montage)
 

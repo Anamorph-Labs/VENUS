@@ -231,9 +231,15 @@ silhouettes and glowing figures, light strobes, bursts and lightning, photos
 flickering with their sketch or blueprint, cut-outs on flipping colours, and an
 ending that turns to dots. Pictures (generated images, photos) work as clips. One clip
 at a time: `alvenus fx clip.mp4 --fx silhouette --out x.mp4` (`alvenus fx --list`
-shows all 26 effects). `alvenus cutout clip.mp4 --out subject.mov` lifts a person
+shows all 30 effects). `alvenus cutout clip.mp4 --out subject.mov` lifts a person
 or object off the background for any editor. The cut-out models are free
 (U-2-Net and MODNet, Apache-2.0), fetched once, and run on your computer.
+
+The RAPID cut (`--style rapid`, or `--rapid`): each pose of the subject frozen in
+place while other clips flip behind it a frame or two at a time, through a strip,
+slash, band, rectangle, circle or boxes that grow and shrink, with stepped white
+outlines between poses and a calm ending. `--turn 90` turns wide clips to fill a
+tall frame. It flashes a great deal: add a flashing-lights warning when you post it.
 
 `alvenus make storyboard.json --out video.mp4` builds a video scene by scene from
 a storyboard your language model writes from your idea: clips, images, titles, kinetic text,
