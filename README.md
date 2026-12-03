@@ -31,7 +31,7 @@ Free and private: everything runs on your computer. No account, no API keys, no 
 
 **What Venus doesn't do.** It doesn't make AI pictures, AI video, voices or music: it uses yours, draws its own pictures and makes its own sound effects. It doesn't write the words (your language model does, with you), and it never downloads media, uploads or posts anything.
 
-Your language model checks for new versions at the start of each session, and `alvenus update` installs one with a backup that comes back on its own if anything goes wrong. What changed: [CHANGES.md](CHANGES.md).
+Your language model checks for new versions at the start of each session, and `alvenus update` installs one with a backup that comes back on its own if anything goes wrong. Only numbered releases are installed, each checked against its published fingerprint ([RELEASES.json](RELEASES.json)). What changed: [CHANGES.md](CHANGES.md).
 
 Venus is started by Anamorph Labs and grows with the people who use it: see
 [How ideas become Venus features](CONTRIBUTING.md). Ideas are welcome from anyone

@@ -4,6 +4,7 @@ Each release, newest first, in plain words. `alvenus update --check` reads this 
 so keep the heading shape: `## VERSION (DATE)` and one `-` line per change.
 
 ## Coming in the next release
+- Updates are sealed too: `alvenus update` now installs only numbered releases, never in-between code. Each release is one fixed copy of the code with a published fingerprint, and a download that does not match is refused before anything is unpacked or changed.
 - A seal on every model Venus downloads: the speech, footage-search and cut-out models now come from one fixed version of their source, and each file's SHA-256 fingerprint is checked before it is used. A file that was cut short or changed is deleted and refused, with a plain message; a model file changed on your computer is downloaded again.
 - No video before your yes, for every kind: `cut`, `montage` and `blend` now stop with their plan first (the take for each line; a sheet with a frame of every shot) and render only after `alvenus approve PLAN --by NAME`, the same as `make`. A changed plan needs a new yes.
 - Studio (in preview) answers only its own page: a request from any other website open in the same browser, or from a website name pointed at your computer, is refused.

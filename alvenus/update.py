@@ -7,6 +7,9 @@
 
 How it stays safe:
   * the new version comes only from the official Venus repository on GitHub, over HTTPS;
+  * only numbered releases are installed, never in-between code: each release is one fixed
+    copy of the code with a published SHA-256 fingerprint (RELEASES.json), and a download
+    that does not match it is refused before anything is unpacked or changed;
   * before anything changes, the version you have now is copied to ~/.venus/backups;
   * after installing, Venus starts the new version and checks it; if it does not start,
     the old version is put back on its own and nothing is lost;
@@ -34,7 +37,8 @@ from . import __version__
 REPO = "Anamorph-Labs/Venus"
 BRANCH = "main"
 NOTES_URL = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}/CHANGES.md"
-CODE_URL = f"https://codeload.github.com/{REPO}/tar.gz/refs/heads/{BRANCH}"
+RELEASES_URL = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}/RELEASES.json"
+CODE_URL = f"https://codeload.github.com/{REPO}/tar.gz/{{commit}}"  # one fixed copy of the code, never a moving branch
 ALLOWED_HOSTS = ("raw.githubusercontent.com", "codeload.github.com")
 CHECK_EVERY = 6 * 3600  # seconds between quiet checks (Studio, session start)
 KEEP_BACKUPS = 3
@@ -94,6 +98,29 @@ def _source_notes(src: str | None) -> str:
     return _fetch(NOTES_URL).decode("utf-8")
 
 
+def read_releases(text: str) -> dict[str, dict]:
+    """RELEASES.json -> {version: {"commit": 40 hex, "sha256": 64 hex}}; anything else in it is dropped."""
+    try:
+        d = json.loads(text)
+    except ValueError:
+        return {}
+    out = {}
+    for v, r in (d.get("releases", {}) if isinstance(d, dict) else {}).items():
+        if (isinstance(r, dict) and re.fullmatch(r"\d+\.\d+(\.\d+)?", str(v))
+                and re.fullmatch(r"[0-9a-f]{40}", str(r.get("commit", "")))
+                and re.fullmatch(r"[0-9a-f]{64}", str(r.get("sha256", "")))):
+            out[v] = {"commit": r["commit"], "sha256": r["sha256"]}
+    return out
+
+
+def newest_release() -> tuple[str, dict] | None:
+    rel = read_releases(_fetch(RELEASES_URL).decode("utf-8"))
+    if not rel:
+        return None
+    v = max(rel, key=parse_version)
+    return v, rel[v]
+
+
 def check(src: str | None = None, quiet_cache: bool = False) -> dict:
     """What is installed, what is newest, and what is new since. Never raises for a missing network."""
     src = src or os.environ.get("VENUS_UPDATE_FROM") or None
@@ -108,6 +135,11 @@ def check(src: str | None = None, quiet_cache: bool = False) -> dict:
     res = {"installed": __version__, "latest": __version__, "update": False, "whats_new": [], "at": time.time()}
     try:
         rel = read_notes(_source_notes(src))
+        if not src:  # from GitHub: only a release with a published fingerprint counts as ready
+            top = newest_release()
+            rel = [r for r in rel if top and parse_version(r["version"]) <= parse_version(top[0])]
+            if top and not any(r["version"] == top[0] for r in rel):
+                rel.insert(0, {"version": top[0], "date": "", "notes": []})
     except Exception as e:  # offline, GitHub down, or the repository not public yet: say so, don't fail
         if src:
             raise SystemExit(f"Could not read {src}: {e}") from None
@@ -218,7 +250,16 @@ def get_source(src: str | None, work: Path) -> Path:
         return clean
     tar = Path(src) if src else work / "venus.tar.gz"
     if not src:
-        tar.write_bytes(_fetch(CODE_URL, timeout=120))
+        from . import seals
+
+        top = newest_release()
+        if not top:
+            raise ValueError("no Venus release is published yet")
+        version, rel = top
+        tar.write_bytes(_fetch(CODE_URL.format(commit=rel["commit"]), timeout=120))
+        got = seals.tree(tar)
+        if got != rel["sha256"]:
+            raise ValueError(f"the download of Venus {version} is not the released code (its fingerprint does not match), so it was refused")
     return _safe_extract(tar, work / "src")
 
 

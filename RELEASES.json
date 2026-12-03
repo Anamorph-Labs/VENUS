@@ -1,0 +1,4 @@
+{
+ "about": "Every released Venus: the one fixed copy of the code it is, and that code's SHA-256 fingerprint. alvenus update installs only what is listed here, and only when the download matches. Written by tools/seal_release.py.",
+ "releases": {}
+}

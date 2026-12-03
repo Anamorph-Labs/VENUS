@@ -138,3 +138,27 @@ def get(repo: str, file: str, dest: Path, say: str | None = None) -> Path:
     os.replace(tmp, dest)
     _remember(dest, SEALS[repo]["files"][file])
     return dest
+
+
+def tree(tar_path: Path) -> str:
+    """The fingerprint of the code inside a .tar or .tar.gz: every file's path, whether it can be
+    run, and its contents, in name order. The folder the archive wraps everything in is left out,
+    and so is how it was packed, so the same code always gives the same fingerprint."""
+    import tarfile
+
+    rows = []
+    with tarfile.open(tar_path) as t:
+        for m in t:
+            if not m.isfile():
+                if m.isdir() or m.type in (tarfile.XGLTYPE, tarfile.XHDTYPE):
+                    continue
+                raise Broken(f"the download holds something that is not a plain file: {m.name}")
+            name = m.name.split("/", 1)[1] if "/" in m.name else ""
+            if not name:
+                raise Broken(f"the download has a file outside its folder: {m.name}")
+            h = hashlib.sha256()
+            f = t.extractfile(m)
+            for part in iter(lambda: f.read(1 << 20), b""):  # type: ignore[union-attr]
+                h.update(part)
+            rows.append(f"{name}\0{'x' if m.mode & 0o100 else '-'}\0{h.hexdigest()}\n")
+    return hashlib.sha256("".join(sorted(rows)).encode("utf-8")).hexdigest()
