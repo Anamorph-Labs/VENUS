@@ -18,7 +18,8 @@ you read the storyboard, and nothing is made until you say yes.
 
 - **From an idea.** Tell your language model one sentence. Venus lays it out by a story recipe (a hook, the steps, a turn, the payoff), your language model writes each scene, and Venus draws the pictures itself: no footage, no stock sites, no image generator credits.
 - **From your footage.** Give it your script and your takes: it hears every take, picks the best one per line and cuts the video, with captions and a timeline for Premiere or Resolve.
-- **From your clips and a song.** Every cut on the beat, the strongest moment on the drop, or the fast "creative edit" look with cut-outs and light.
+- **From your clips and a song.** Every cut on the beat, the strongest moment on the drop, the fast "creative edit" look with cut-outs and light, or the RAPID cut: the subject frozen while other clips flip behind it through growing and shrinking shapes.
+- **1080p or true 4K, in every shape.** 16:9, 9:16, 1:1 and 4:5. 4K (`--resolution 4k`) draws every word, line, chart and drawing at 3840 x 2160 (2160 x 3840 tall); it is never a 1080p video enlarged.
 - **It checks the story, not only the pixels.** Does the hook make you stay, one idea per scene, a turn in the middle, an ending that lands, every number with its source. Then three directions to pick from at a glance.
 
 Free and private: everything runs on your computer. No account, no API keys, no uploads. Each finished video ends with a small "Made with Venus" mark for its last two seconds; one switch turns it off (`alvenus mark off`). Free to use, including for paid client work; you may not resell Venus or offer it as a service (see [Licence](#licence)).
