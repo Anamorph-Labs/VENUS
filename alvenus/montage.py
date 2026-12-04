@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -28,6 +29,8 @@ from pathlib import Path
 import numpy as np
 
 from .media import deliver, duration, has_video, run, video_size
+
+_HEAVY = threading.Lock()  # RAPID shots render one at a time
 
 SW, SH, AFPS = 96, 54, 4.0  # analysis frame size and samples per second
 VIDEO = {".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi", ".mts"}
@@ -334,7 +337,10 @@ def render(shots: list[Shot], music: Path, out: Path, size: str, fps: float = 30
                 from .style import LOOKS
 
                 opts = {**sh.fxo, "turn": sh.turn, "_grade": matched(look, sh.clip) or LOOKS.get(look) or ""}
-            apply_file(raw, dest, sh.fx, opts, seed=k)
+                with _HEAVY:  # one RAPID shot at a time: each holds a whole shot of frames in memory
+                    apply_file(raw, dest, sh.fx, opts, seed=k)
+            else:
+                apply_file(raw, dest, sh.fx, opts, seed=k)
 
     try:
         with ThreadPoolExecutor(max(1, min(3, (os.cpu_count() or 2) - 1))) as pool:

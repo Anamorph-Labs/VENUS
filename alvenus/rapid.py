@@ -256,10 +256,15 @@ def run(s) -> None:
         bgs = [got[k] for k in want]
     else:
         bgs = [s.original[min(n - 1, f * every):min(n, f * every + every)] for f in range(flips)]
-    bg = np.concatenate(bgs)[:n].astype(np.float32)
-    if mono:
-        g = bg[..., 0] * 0.299 + bg[..., 1] * 0.587 + bg[..., 2] * 0.114
-        bg = np.repeat(g[..., None], 3, -1)
+
+    def bg_at(k: int) -> np.ndarray:  # one frame at a time: a whole shot in floats would not fit in memory at 1080p
+        b = bgs[min(len(bgs) - 1, k // every)]
+        f = b[min(len(b) - 1, k % every)].astype(np.float32)
+        if mono:
+            g = f[..., 0] * 0.299 + f[..., 1] * 0.587 + f[..., 2] * 0.114
+            f = np.repeat(g[..., None], 3, -1)
+        return f
+
     pose_f = pose.astype(np.float32)
     m3 = m[..., None]
     out = np.empty_like(s.frames)
@@ -279,7 +284,7 @@ def run(s) -> None:
         else:
             base = pose_f
         w3 = win[..., None]
-        fr = base * (1 - w3) + bg[k] * w3
+        fr = base * (1 - w3) + bg_at(k) * w3
         subj = pose_f * (1 - darken * ease(p * 1.4)) if darken else pose_f
         fr = fr * (1 - m3) + subj * m3
         out[k] = _zoom(np.clip(fr, 0, 255).astype(np.uint8), 1 + grow * ease(p))
