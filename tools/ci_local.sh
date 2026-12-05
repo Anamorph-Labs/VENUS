@@ -19,7 +19,7 @@ else
   echo "  !!  semgrep could not download its rules here (semgrep.dev is blocked)"; SAME=no
 fi
 if command -v docker >/dev/null && docker info >/dev/null 2>&1; then
-  docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.21.2 detect --source /repo --redact -v; ok gitleaks
+  docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.21.2 detect --source /repo --config /repo/.gitleaks.toml --redact -v; ok gitleaks
 else
   echo "  !!  gitleaks skipped (no docker here)"; SAME=no
 fi

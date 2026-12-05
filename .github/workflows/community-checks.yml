@@ -71,7 +71,7 @@ jobs:
       - name: Semgrep (security rules)
         run: semgrep scan --config p/python --config p/secrets --config p/github-actions --error --metrics off
       - name: Gitleaks (leaked keys and passwords, whole history)
-        run: docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.21.2 detect --source /repo --redact -v
+        run: docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.21.2 detect --source /repo --config /repo/.gitleaks.toml --redact -v
       - name: pip-audit (known holes in the libraries Venus uses)
         run: pip-audit -r requirements.txt
       - name: Licences of the libraries Venus uses
