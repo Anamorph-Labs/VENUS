@@ -1,0 +1,12 @@
+# Gitleaks settings: every default rule, plus one allowlisted file.
+# alvenus/seals.py holds SHA-256 fingerprints of public model files (the seal each
+# download is checked against). They are not secrets, but look like keys to the
+# generic-api-key rule. Only that one path is allowlisted; nothing broader.
+title = "Venus gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "SHA-256 fingerprints of public model files, not secrets"
+paths = ['''^alvenus/seals\.py$''']
