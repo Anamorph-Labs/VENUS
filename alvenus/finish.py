@@ -100,6 +100,7 @@ def finish(
     maps=(), timelines=(), kinetic_lines=(), titles=(), split_labels=(), title_style: str = "track",
     more_events=(), camera=(), talk: dict | None = None, music_duck: float = 12.0, sfx_gain: float = 0.0, music_open=None, music_stop: float | None = None,
     caption_places: dict | bool | None = None, voice_gap: float = 10.0, sound_lift: dict | None = None,
+    mark: bool = False, stems_dir: Path | None = None,
 ) -> list[str]:
     """srt: classic one-line captions; words: timed words for animated captions;
     sfx: None for no sound effects, else [(time, kind)] for the cut's own
@@ -210,6 +211,7 @@ def finish(
         v = "cap"
     from . import genre
 
+    ass_file: Path | None = None
     if genre.EXTRAS or words or title or end_card or lower_thirds or card_lines or stats or charts or line_charts or quotes or progress or maps or timelines or kinetic_lines or titles or split_labels or more_events:
         from .graphics import (chart_events, kinetic_events, line_chart_events, map_events, progress_events, quote_events,
                                stat_events, timeline_events)
@@ -257,6 +259,7 @@ def finish(
         cards = [([x for x in all_words if x.line == n], *spans[n], n) for n in card_lines if n in spans]
         notes += [f"lower third for line {lt.line + 1} skipped: that line is not in the cut" for lt in lower_thirds if lt.line not in spans]
         ass = out.with_suffix(".look.ass")
+        ass_file = ass
         from . import style as style_
 
         if words and style_.CAPTION_MODE in ("pop", "keyword", "stack") and caption_places is not False:
@@ -301,6 +304,17 @@ def finish(
                             encoding="utf-8")
         parts.append(f"[{v}]perspective={persp.replace(T, f'(on/{fps:g})')}:interpolation=linear:eval=frame[cam]")
         v = "cam"
+    if mark and total > 0.1:
+        from . import endmark
+
+        k, n_in = n_in, n_in + 1
+        sample_t = max(0.0, cut_len - 0.1) if card else max(0.0, total - min(endmark.SECONDS, total / 3) / 2)
+        logo, mparts, mnote = endmark.inline_filter(v, k, base, total, w, h, sample_at=sample_t,
+                                                    darken=0.18 if card else 0.0, out_label="vmarked")
+        args += ["-loop", "1", "-framerate", f"{fps:g}", "-t", f"{total + 0.2:.3f}", "-i", str(logo)]
+        parts += mparts
+        v = "vmarked"
+        notes.append(mnote)
     parts.append(f"[{v}]format=yuv420p[vo]")
 
     a = "0:a"
@@ -405,6 +419,12 @@ def finish(
         "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(out),
     ]
     run(args)
+    if stems_dir is not None:
+        from .nle import export_stems
+
+        s_music = out.with_suffix(".music.wav") if music is not None else None
+        s_sfx = out.with_suffix(".sfx.wav") if (sfx is not None and ev) else None
+        export_stems(out, size, fps, total, voice_src=base, music_wav=s_music, sfx_wav=s_sfx, ass_path=ass_file, stems_dir=stems_dir)
     for x in (".sfx.wav", ".music.wav"):
         out.with_suffix(x).unlink(missing_ok=True)
     return notes

@@ -67,41 +67,54 @@ def _look(frame: np.ndarray, cur: list[tuple[float, float]], w: int, h: int) -> 
     return np.asarray(Image.fromarray(frame).transform((w, h), Image.PERSPECTIVE, c, Image.BICUBIC))
 
 
+class GrowModifier:
+    """Single-pass frame-by-frame grow-into-next-shot transform."""
+
+    def __init__(self, sc: dict, d: float, w: int, h: int, fps: float):
+        g = sc["grow"]
+        self.at = float(g.get("at", max(0.2, d - 1.2)))
+        self.over = max(0.3, d - self.at)
+        self.w, self.h = w, h
+        self.q, shape = quad(sc, w, h)
+        self.end = _target(self.q, shape, w, h)
+        self.full = [(0.0, 0.0), (float(w), 0.0), (float(w), float(h)), (0.0, float(h))]
+        bw = w if shape >= w / h else round(h * shape)
+        bh = max(2, round(bw / shape))
+        nxt = sc.get("_grow_to")
+        self.src = frames_of(nxt[0], bw, bh, fps, float(nxt[1]), self.over + 0.2) if nxt else None
+
+    def step(self, frame: np.ndarray, t: float) -> np.ndarray:
+        if t < self.at:
+            return frame
+        k = _ease((t - self.at) / self.over)
+        f = frame
+        if self.src is not None:
+            nf = next(self.src, None)
+            if nf is not None:
+                a = min(1.0, (t - self.at) / min(0.35, self.over / 2))
+                lay = _warp(Image.fromarray(nf).convert("RGBA"), self.q, self.w, self.h)
+                al = lay[..., 3:4] / 255 * a
+                f = (frame.astype(np.float32) * (1 - al) + lay[..., :3] * al).astype(np.uint8)
+        cur = [(fx + (ex - fx) * k, fy + (ey - fy) * k) for (fx, fy), (ex, ey) in zip(self.full, self.end)]
+        return _look(f, cur, self.w, self.h)
+
+    def close(self) -> None:
+        if self.src is not None:
+            self.src.close()
+
+
 def apply(out: Path, sc: dict, d: float, w: int, h: int, fps: float) -> None:
-    g = sc["grow"]
-    at = float(g.get("at", max(0.2, d - 1.2)))
-    over = max(0.3, d - at)
-    q, shape = quad(sc, w, h)
-    end = _target(q, shape, w, h)
-    full = [(0.0, 0.0), (float(w), 0.0), (float(w), float(h)), (0.0, float(h))]
-    bw = w if shape >= w / h else round(h * shape)  # the next shot, shaped like the box it shows in
-    bh = max(2, round(bw / shape))
-    nxt = sc.get("_grow_to")
+    mod = GrowModifier(sc, d, w, h, fps)
     raw = out.with_name(out.stem + ".before-grow.mp4")
     out.replace(raw)
     wr = Writer(out, w, h, fps)
-    src = frames_of(nxt[0], bw, bh, fps, float(nxt[1]), over + 0.2) if nxt else None
     try:
         for i, frame in enumerate(frames_of(str(raw), w, h, fps, 0.0, d)):
-            t = i / fps
-            if t < at:
-                wr.put(frame)
-                continue
-            k = _ease((t - at) / over)
-            f = frame
-            if src is not None:
-                nf = next(src)
-                a = min(1.0, (t - at) / min(0.35, over / 2))  # the next shot shows through the photo first
-                lay = _warp(Image.fromarray(nf).convert("RGBA"), q, w, h)
-                al = lay[..., 3:4] / 255 * a
-                f = (frame.astype(np.float32) * (1 - al) + lay[..., :3] * al).astype(np.uint8)
-            cur = [(fx + (ex - fx) * k, fy + (ey - fy) * k) for (fx, fy), (ex, ey) in zip(full, end)]
-            wr.put(_look(f, cur, w, h))  # by the end, exactly the next shot's own frame
+            wr.put(mod.step(frame, i / fps))
     finally:
         wr.close()
         raw.unlink(missing_ok=True)
-        if src is not None:
-            src.close()
+        mod.close()
 
 
 def link(scenes: list[dict]) -> list[str]:

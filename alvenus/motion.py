@@ -25,9 +25,10 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
+from .easing import composite_subpixel, ease as physics_ease, motion_blur_frame, motion_blur_params
 from .style import FONTS
 
-VERSION = 7  # raise when a drawing here changes, so cached scenes are drawn again
+VERSION = 8  # raise when a drawing here changes, so cached scenes are drawn again
 IVORY, INK, DEEP_BLUE = (244, 241, 234), (27, 27, 31), (43, 74, 120)
 
 
@@ -75,17 +76,39 @@ def cover(img: np.ndarray, w: int, h: int) -> np.ndarray:
 
 
 class Writer:
-    def __init__(self, out: Path, w: int, h: int, fps: float):
-        self.p = subprocess.Popen(["ffmpeg", "-nostdin", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
-                                   "-s", f"{w}x{h}", "-r", f"{fps:g}", "-i", "-", "-an", "-c:v", "libx264", "-preset", "veryfast",
-                                   "-crf", "14", "-pix_fmt", "yuv420p", str(out)], stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+    def __init__(self, out: Path, w: int, h: int, fps: float, filter_complex: str = ""):
+        from . import media
+
+        enc = media.intermediate_encode(w, h, 14)
+        cmd = [
+            "ffmpeg", "-nostdin", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
+            "-s", f"{w}x{h}", "-r", f"{fps:g}", "-i", "-", "-an",
+        ]
+        if filter_complex:
+            cmd += ["-filter_complex", filter_complex, "-map", "[v]"]
+        cmd += [*enc, str(out)]
+        if media.DRAFT:
+            from .draft import fast_args
+
+            cmd = fast_args(cmd)
+        self.p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
 
     def put(self, frame: np.ndarray) -> None:
         self.p.stdin.write(np.ascontiguousarray(frame, dtype=np.uint8).tobytes())
 
     def close(self) -> None:
-        self.p.stdin.close()
-        err = self.p.stderr.read().decode(errors="replace")
+        try:
+            if self.p.stdin and not self.p.stdin.closed:
+                self.p.stdin.close()
+        except OSError:
+            pass
+        err = ""
+        try:
+            if self.p.stderr:
+                err = self.p.stderr.read().decode(errors="replace")
+                self.p.stderr.close()
+        except OSError:
+            pass
         if self.p.wait() != 0:
             raise RuntimeError(f"writing frames failed: {err[-600:]}")
 
@@ -238,20 +261,21 @@ def _stamp_at(sc, spec, t, w, h, frame, cache):
             _legible(_rgb(sc.get("_accent"), DEEP_BLUE), frame, float(spec.get("x", 0.5)), float(spec.get("y", 0.5)), min(w, h) // 6)
         cache["img"] = _stamp_image(sc, spec, w, h, colour)
     u = (t - at) / 0.13
-    scale = 1.0 + 0.75 * (1 - _ease_out(u)) if u < 1 else 1.0
+    ez = spec.get("easing") or sc.get("easing") or sc.get("_easing") or "snappy"
+    scale = 1.0 + 0.75 * (1 - physics_ease(ez, u)) if u < 1 else 1.0
     shake = 0.0
     if 1 <= u < 3.5:
         shake = math.sin((u - 1) * 9) * math.exp(-(u - 1) * 1.6) * 0.012 * min(w, h)
     angle = float(spec.get("angle", -8))
     img = cache["img"]
-    if scale != 1.0:
+    if abs(scale - 1.0) > 1e-3:
         img = img.resize((max(1, round(img.width * scale)), max(1, round(img.height * scale))), Image.BICUBIC)
         a = np.asarray(img.getchannel("A"), np.float32) * min(1.0, 0.35 + u)
         img.putalpha(Image.fromarray(a.astype(np.uint8)))
     img = img.rotate(angle, resample=Image.BICUBIC, expand=True)
     x = float(spec.get("x", 0.5)) * w - img.width / 2 + shake
     y = float(spec.get("y", 0.5)) * h - img.height / 2
-    return img, (round(x), round(y)), u >= 3.5
+    return img, (x, y), u >= 3.5
 
 
 def _strike_layer(sc, spec, t, w, h, frame, cache):
@@ -293,7 +317,8 @@ def _strike_layer(sc, spec, t, w, h, frame, cache):
         nw, nh = nb[2] - nb[0], nb[3] - nb[1]
         words = Image.new("RGBA", (nw + 8 * s, nh + 8 * s), (0, 0, 0, 0))
         ImageDraw.Draw(words).text((4 * s - nb[0], 4 * s - nb[1]), new, font=hf, fill=accent + (255,))
-        cut = int(words.width * _ease(min(1.0, q)))  # written left to right
+        ez = spec.get("easing") or sc.get("easing") or sc.get("_easing") or "ease_out"
+        cut = int(words.width * max(0.0, min(1.0, physics_ease(ez, min(1.0, q)))))  # written left to right
         m = Image.new("L", words.size, 0)
         ImageDraw.Draw(m).rectangle([0, 0, cut, words.height], fill=255)
         words.putalpha(Image.fromarray(np.minimum(np.asarray(words.getchannel("A")), np.asarray(m))))
@@ -375,7 +400,8 @@ def _notes_layer(sc, notes, t, w, h, frame, cache):
                 _stroke(L.draw, [(a * s, b * s) for a, b in _partial(path, sp)], width, col)
         if n.get("text"):
             f = _font(sc, "hand", int(min(w, h) * float(n.get("size", 0.075)) * s))
-            q = _ease(min(1.0, (p - 0.6) / 0.6)) if n.get("kind") in ("arrow", "note") else _ease(min(1.0, p - 0.3))
+            ez = n.get("easing") or sc.get("easing") or sc.get("_easing") or "ease_out"
+            q = physics_ease(ez, min(1.0, max(0.0, (p - 0.6) / 0.6)) if n.get("kind") in ("arrow", "note") else min(1.0, max(0.0, p - 0.3)))
             if q > 0:
                 tx = float(n.get("x", 0.5)) * w * s
                 ty = float(n.get("y", 0.5)) * h * s
@@ -406,49 +432,90 @@ def has_overlay(sc: dict) -> bool:
     return bool(sc.get("stamp") or sc.get("strike") or hand_notes(sc))
 
 
-def _paste(frame: np.ndarray, img: Image.Image, xy: tuple[int, int]) -> np.ndarray:
+def _paste(frame: np.ndarray, img: Image.Image, xy: tuple[float, float]) -> np.ndarray:
+    x, y = float(xy[0]), float(xy[1])
+    ix, iy = round(x), round(y)
+    if abs(x - ix) > 1e-3 or abs(y - iy) > 1e-3:
+        comp = composite_subpixel(Image.fromarray(frame), img, x, y)
+        return np.asarray(comp.convert("RGB"), dtype=np.uint8)
     h, w = frame.shape[:2]
-    x, y = xy
-    x0, y0, x1, y1 = max(0, x), max(0, y), min(w, x + img.width), min(h, y + img.height)
+    x0, y0, x1, y1 = max(0, ix), max(0, iy), min(w, ix + img.width), min(h, iy + img.height)
     if x1 <= x0 or y1 <= y0:
         return frame
-    a = np.asarray(img, np.float32)[y0 - y:y1 - y, x0 - x:x1 - x]
+    a = np.asarray(img, np.float32)[y0 - iy:y1 - iy, x0 - ix:x1 - ix]
     al = a[..., 3:4] / 255
     out = frame.copy()
     out[y0:y1, x0:x1] = (out[y0:y1, x0:x1] * (1 - al) + a[..., :3] * al).astype(np.uint8)
     return out
 
 
+class OverlayModifier:
+    """Single-pass frame-by-frame stamps, strikes and hand-drawn notes."""
+
+    def __init__(self, sc: dict, d: float, w: int, h: int, fps: float):
+        self.sc, self.d, self.w, self.h, self.fps = sc, d, w, h, fps
+        self.specs = []
+        for s in (sc["stamp"] if isinstance(sc.get("stamp"), list) else [sc.get("stamp")] if sc.get("stamp") else []):
+            self.specs.append((_stamp_at, {"text": s} if isinstance(s, str) else s))
+        if sc.get("strike"):
+            self.specs.append((_strike_layer, sc["strike"]))
+        if hand_notes(sc):
+            self.specs.append((_notes_layer, list(sc["notes"])))
+        self.caches = [dict() for _ in self.specs]
+        self.held: list = [None] * len(self.specs)
+        sc_ang = float(sc.get("shutter_angle", sc.get("_shutter_angle", 0.0)))
+        sc_smp = int(sc.get("motion_samples", sc.get("_motion_samples", 1)))
+        self.blurs = [
+            motion_blur_params(spec if isinstance(spec, dict) else sc, sc_ang, sc_smp)
+            for _, spec in self.specs
+        ]
+
+    def step(self, frame: np.ndarray, t: float) -> np.ndarray:
+        for j, (fn, spec) in enumerate(self.specs):
+            if self.held[j] is not None:
+                got = self.held[j]
+                if got is not None:
+                    frame = _paste(frame, got[0], got[1])
+                continue
+            ang, samples = self.blurs[j]
+            if ang > 0.0 and samples > 1:
+                def _render_ov(tau: float) -> Image.Image:
+                    canvas = Image.new("RGBA", (self.w, self.h), (0, 0, 0, 0))
+                    g = fn(self.sc, spec, max(0.0, tau), self.w, self.h, frame, self.caches[j])
+                    if g is not None:
+                        canvas = composite_subpixel(canvas, g[0], float(g[1][0]), float(g[1][1]))
+                    return canvas
+
+                blurred = motion_blur_frame(_render_ov, t, self.fps, shutter_angle=ang, samples=samples)
+                frame = _paste(frame, blurred, (0, 0))
+                got_now = fn(self.sc, spec, t, self.w, self.h, frame, self.caches[j])
+                if got_now is not None and got_now[2]:
+                    self.held[j] = got_now
+            else:
+                got = fn(self.sc, spec, t, self.w, self.h, frame, self.caches[j])
+                if got is not None and got[2]:
+                    self.held[j] = got  # settled: the same picture from here on
+                if got is not None:
+                    frame = _paste(frame, got[0], got[1])
+        return frame
+
+    def close(self) -> None:
+        pass
+
+
 def overlay(out: Path, sc: dict, d: float, w: int, h: int, fps: float) -> None:
     """Draw the scene's stamps, strikes and notes over its finished picture."""
-    specs = []
-    for s in (sc["stamp"] if isinstance(sc.get("stamp"), list) else [sc.get("stamp")] if sc.get("stamp") else []):
-        specs.append((_stamp_at, {"text": s} if isinstance(s, str) else s))
-    if sc.get("strike"):
-        specs.append((_strike_layer, sc["strike"]))
-    if hand_notes(sc):
-        specs.append((_notes_layer, list(sc["notes"])))
+    mod = OverlayModifier(sc, d, w, h, fps)
     raw = out.with_name(out.stem + ".under.mp4")
     out.replace(raw)
     wr = Writer(out, w, h, fps)
-    caches = [dict() for _ in specs]
-    held: list = [None] * len(specs)
     try:
         for i, frame in enumerate(frames_of(str(raw), w, h, fps, 0.0, d)):
-            t = i / fps
-            for j, (fn, spec) in enumerate(specs):
-                if held[j] is not None:
-                    got = held[j]
-                else:
-                    got = fn(sc, spec, t, w, h, frame, caches[j])
-                    if got is not None and got[2]:
-                        held[j] = got  # settled: the same picture from here on
-                if got is not None:
-                    frame = _paste(frame, got[0], got[1])
-            wr.put(frame)
+            wr.put(mod.step(frame, i / fps))
     finally:
         wr.close()
         raw.unlink(missing_ok=True)
+        mod.close()
 
 
 def stamp_times(sc: dict, t0: float) -> list[float]:
@@ -521,14 +588,15 @@ def _scan_lift(sc: dict, d: float, w: int, h: int, fps: float, out: Path) -> Non
     to = spec.get("to")
     moving = frames_of(to, w, h, fps, float(spec.get("from", 0)), max(0.1, d - lift_a)) if to else None
     border = max(4, int(min(w, h) * 0.018))
+    ez = spec.get("easing") or sc.get("easing") or sc.get("_easing") or "ease_in_out"
     wr = Writer(out, w, h, fps)
     try:
         for i in range(max(1, round(d * fps))):
             t = i / fps
-            lift = _ease((t - lift_a) / lift_d)
+            lift = physics_ease(ez, min(1.0, max(0.0, (t - lift_a) / lift_d)))
             if moving is not None and t >= lift_a:
                 pic = next(moving, full)
-                mix = _ease((t - lift_a) / (lift_d * 0.7))
+                mix = physics_ease(ez, min(1.0, max(0.0, (t - lift_a) / (lift_d * 0.7))))
                 content = (full * (1 - mix) + pic * mix).astype(np.uint8)
             else:
                 content = full
@@ -555,8 +623,8 @@ def _scan_lift(sc: dict, d: float, w: int, h: int, fps: float, out: Path) -> Non
             if lift < 0.999:
                 card = card.rotate(ang, resample=Image.BICUBIC, expand=True)
                 card, pad = _shadowed(card, max(2, int(min(w, h) * 0.02 * (1 - lift))), int(min(w, h) * 0.012 * (1 - lift)))
-                frame = _paste(back if lift < 0.01 else (back * (1 - lift)).astype(np.uint8), card,
-                               (round((w - card.width) / 2), round((h - card.height) / 2)))
+                frame = _paste(back if lift < 0.01 else (back * max(0.0, 1 - lift)).astype(np.uint8), card,
+                               ((w - card.width) / 2, (h - card.height) / 2))
             else:
                 frame = content
             wr.put(frame)
@@ -623,13 +691,14 @@ def _card(sc: dict, d: float, w: int, h: int, fps: float, out: Path) -> None:
         td.text((tbox[0], y0 + k * lh), line, font=f, fill=fg + (255,))
     if lines:
         td.rectangle([tbox[0], y0 - size * 0.55, tbox[0] + size * 1.2, y0 - size * 0.55 + max(3, size // 12)], fill=accent + (255,))
+    ez = spec.get("easing") or sc.get("easing") or sc.get("_easing") or "snappy"
     wr = Writer(out, w, h, fps)
     try:
         for i in range(max(1, round(d * fps))):
             t = i / fps
             if from_full:
                 fr = next(full_src)
-                p = _ease(t / shrink)
+                p = physics_ease(ez, min(1.0, t / shrink))
             else:
                 fr = next(src)
                 p = 1.0
@@ -637,24 +706,24 @@ def _card(sc: dict, d: float, w: int, h: int, fps: float, out: Path) -> None:
                 rw, rh = w + (cw - w) * p, h + (ch - h) * p
                 px, py = w / 2 + (cx - w / 2) * p, h / 2 + (cy - h / 2) * p
                 pic = Image.fromarray(cover(fr, max(2, round(rw)), max(2, round(rh))))
-                pic = _rounded(pic, int(r * p))
+                pic = _rounded(pic, max(0, int(r * max(0.0, p))))
                 pic = pic.rotate(angle * p, resample=Image.BICUBIC, expand=True)
-                frame = (back.astype(np.float32) * p).astype(np.uint8)
+                frame = (back.astype(np.float32) * max(0.0, min(1.0, p))).astype(np.uint8)
                 if p > 0.05:
                     pic, pad = _shadowed(pic, max(2, int(min(w, h) * 0.02 * p)), int(min(w, h) * 0.014 * p))
-                frame = _paste(frame, pic, (round(px - pic.width / 2), round(py - pic.height / 2)))
+                frame = _paste(frame, pic, (px - pic.width / 2, py - pic.height / 2))
             else:
                 pic = Image.fromarray(fr if not from_full else cover(fr, cw, ch))
                 if pic.size != (cw, ch):
                     pic = Image.fromarray(cover(np.asarray(pic), cw, ch))
                 pic = _rounded(pic, r).rotate(angle, resample=Image.BICUBIC, expand=True)
                 pic, pad = _shadowed(pic, max(2, int(min(w, h) * 0.02)), int(min(w, h) * 0.014))
-                frame = _paste(back, pic, (round(cx - pic.width / 2), round(cy - pic.height / 2)))
+                frame = _paste(back, pic, (cx - pic.width / 2, cy - pic.height / 2))
             # words arrive after the card has settled
-            q = _ease((t - (shrink if from_full else 0.0) - 0.15) / 0.5)
+            q = physics_ease("ease_out", min(1.0, max(0.0, (t - (shrink if from_full else 0.0) - 0.15) / 0.5)))
             if q > 0 and lines:
                 words = tl if q >= 1 else Image.fromarray(np.dstack([np.asarray(tl)[..., :3], (np.asarray(tl)[..., 3] * q).astype(np.uint8)]))
-                frame = _paste(frame, words, (0, round(size * 0.4 * (1 - q))))
+                frame = _paste(frame, words, (0.0, size * 0.4 * (1 - q)))
             wr.put(frame)
     finally:
         wr.close()
@@ -743,8 +812,9 @@ def _alive(sc: dict, d: float, w: int, h: int, fps: float, out: Path) -> None:
             mx, my = gx + ox, gy + oy
             if "depth" in want:
                 a = want["depth"]
+                ez = sc.get("easing") or sc.get("_easing") or "ease_in_out"
                 nz = _sample(near[..., None], mx, my)[..., 0]
-                zoom = 1 + 0.05 * a * _ease(u) * (0.4 + 0.6 * nz) * (1 if move == "in" else -1)
+                zoom = 1 + 0.05 * a * physics_ease(ez, u) * (0.4 + 0.6 * nz) * (1 if move == "in" else -1)
                 pan = (u - 0.5) * 0.035 * a * w * (0.3 + 0.7 * nz) * (1 if move != "left" else -1)
                 cx, cy = BW / 2, BH / 2
                 mx = cx + (mx - cx) / zoom - pan

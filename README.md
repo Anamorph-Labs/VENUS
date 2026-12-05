@@ -269,6 +269,32 @@ More explainer graphics for talking-head cuts: `--map "3=city.png|0.3,0.6 Old po
 0.7,0.4 Market"`, `--timeline "2=1990 First stall, 2024 500 stalls|How it grew"`,
 `--kinetic "5=lose, track"`.
 
+## What's new in Venus 0.9.0
+
+- **Faster renders (`alvenus guide speed`)**
+  - **Shared 2 GiB LRU scene cache**: rendered scenes live in a shared cache across builds so unchanged scenes are reused and oldest unused entries are evicted automatically (`VENUS_CACHE_MB=2048`, or `VENUS_CACHE_MB=0` to disable).
+  - **Hardware H.264 acceleration (`--hw auto|off`)**: probes `h264_videotoolbox`, `h264_nvenc`, `h264_qsv` and `h264_vaapi` automatically on `cut`, `montage`, `fx`, `stills`, `terminal`, `make` and `blend`, falling back seamlessly to `libx264` if hardware encode is unavailable. `alvenus doctor` prints the active hardware encoder.
+  - **Inline end marks, single-pass modifiers and parallel builds**: end marks composite inline in the final `finish` and `montage` passes, frame modifiers run in a single decode/encode pass, scenes render in parallel with deduplication, and contrast sampling batches frames across all events.
+
+- **Motion physics (`alvenus guide motion`)**
+  - **Spring presets and easing curves (`"easing"`)**: closed-form damped spring presets (`spring`, `snappy`, `bouncy`, `gentle`, `heavy`), CSS `cubic-bezier(x1,y1,x2,y2)`, and named curves (`linear`, `ease`, `ease_in`, `ease_out`, `ease_in_out`, `in_quad`..`back_in_out`) drive push-ins, `flow` camera moves, stamps, strikes, notes, card drops and archive parallax.
+  - **`swish` transition & shutter blur**: use `"transition": "swish"` for an eased whip slide with midpoint horizontal blur; set `"shutter_angle"` (`0..360`, e.g. `180`) and `"motion_samples"` (`1..16`) for temporal motion blur with sub-pixel compositing.
+
+- **Multi-track NLE export & stems (`alvenus guide nle`)**
+  - `--export-timeline otio|fcpxml|xml|edl|all` on `cut`, `montage`, `blend` and `make` writes OpenTimelineIO (`.otio`), Final Cut Pro XML v1.10 (`.fcpxml`), FCP7 XMEML v5 (`.xml`) and CMX3600 EDL (`.edl`) with separate video, overlay, voice, music and SFX tracks plus markers, proper stream probing, transition overlaps and freeze holds (`M2` / time-remap).
+  - `--export-stems` writes `voice.wav`, `music.wav`, `sfx.wav` (48 kHz stereo PCM) and alpha `overlays.mov` (`prores_ks` 4444 with `qtrle` fallback) into `<out>.stems/`.
+
+- **2x SSAA Charts, Bento KPIs & Code scenes (`alvenus guide graphics`)**
+  - **Charts (`"type": "chart"`)**: set `"chart_type"` to `bar`, `horizontal`, `grouped`, `stacked`, `donut`, `pie` or `area`, supplying either `"bars"` (`[[label, value], ...]`) or `"series"` + `"labels"`.
+  - **Bento KPI grids (`"type": "bento"`)**: `"cards": [{"label", "value", "delta"?, "note"?, "span"?, "highlight"?, "sparkline"?}]` with staggered spring entrances and animated count-up.
+  - **Code scenes (`"type": "code"`)**: syntax-highlighted scenes with `"code"`, `"language"`, `"mode"` (`reveal`, `type`, `focus`, `diff`), `"chrome"` (`window`, `terminal`, `minimal`, `none`), `"theme"` (`dark`, `light`, `midnight`, `paper`), `"focus"` and timed `"steps"`.
+  - Final renders draw at 2x supersampled quality (LANCZOS-downscaled); `alvenus stills` renders at 1x and never touches or pollutes the final cache.
+
+- **Strict schemas, structured `--json` and offline guides (`alvenus guide schemas`)**
+  - `alvenus schema` and `alvenus schema --validate FILE [--kind KIND] --json` catch unknown keys with fuzzy suggestions across storyboards, briefs, brand kits, cut plans, montage plans and recipes.
+  - Pass `--json` on commands for machine-readable results and structured JSON error payloads (`{"ok": false, "error": {...}}`).
+  - `alvenus guide` lists offline topics and `alvenus guide <topic>` opens one (including `alvenus guide how-to`).
+
 ## How it decides
 
 1. **Find takes**: split each file at pauses (FFmpeg `silencedetect`). Files are

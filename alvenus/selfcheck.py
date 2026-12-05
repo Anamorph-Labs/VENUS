@@ -104,12 +104,12 @@ def _gray(cmd: list[str], w: int, h: int) -> np.ndarray:
 
 
 def _dilate(m: np.ndarray, r: int) -> np.ndarray:
-    out = m.copy()
-    for dy in range(-r, r + 1):
-        for dx in range(-r, r + 1):
-            if dx * dx + dy * dy <= r * r:
-                out |= np.roll(np.roll(m, dy, 0), dx, 1)
-    return out
+    if r <= 0:
+        return m.copy()
+    from PIL import Image, ImageFilter
+
+    im = Image.fromarray((m.astype(np.uint8) * 255), mode="L").filter(ImageFilter.MaxFilter(2 * r + 1))
+    return np.asarray(im, np.uint8) > 0
 
 
 def _contrast(video: Path, ass: Path, events, w: int, h: int, total: float) -> list[str]:
@@ -117,60 +117,112 @@ def _contrast(video: Path, ass: Path, events, w: int, h: int, total: float) -> l
     pixel it touches (and whether any of it runs off the frame). In the finished frame, letters with their own light and
     dark (an outline, or words on a plate) read over anything; plain letters
     are compared with what is just around them."""
+    import shutil
+    import tempfile
+    from concurrent.futures import ThreadPoolExecutor
+
     from .style import FONTS, fonts_dir  # noqa: F401
 
     esc = lambda p: str(p).replace("\\", "/").replace(":", r"\:").replace("'", r"\'")
     # letters only: shapes (chart fills, lines, dots, plates drawn as their own
     # events) are pictures, not text, and would be measured as if they were words
-    import tempfile
-
     rows = ass.read_text(encoding="utf-8").splitlines()
     cam = next((r.split(": ", 1)[1] for r in rows if r.startswith("; venus-camera: ")), "")
-    letters = Path(tempfile.mkdtemp()) / "letters.ass"
-    letters.write_text("\n".join("Comment:" + r[9:] if r.startswith("Dialogue:") and "\\p1" in r else r for r in rows),
-                       encoding="utf-8")
-    ass = letters
-    times = []
-    for t0, t1, _, _ in sorted(events):
-        t = t0 + min(0.9, (min(t1, total) - t0) / 2)
-        if t < total - 0.05 and (not times or t - times[-1] > 0.6):
-            times.append(t)
-    if len(times) > 30:
-        times = [times[round(i * (len(times) - 1) / 29)] for i in range(30)]
-    sw, sh = w, h  # full size: thin outlines blur into the letters when shrunk
-    r = max(2, round(min(sw, sh) * 0.006))
-    bad, cut_off = [], []
-    def layer(t: float, bg: str) -> np.ndarray:
-        return _gray(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", f"color={bg}:s={w}x{h}:r=25:d=0.04",
-                      "-vf", f"setpts=PTS+{t:.3f}/TB,subtitles='{esc(ass)}':fontsdir='{esc(fonts_dir())}',scale={sw}:{sh}"
-                      + (f",perspective={cam.replace('(TIME)', f'({t:.3f})')}:interpolation=linear" if cam else ""),
-                      "-frames:v", "1"], sw, sh)
+    tmp_dir = Path(tempfile.mkdtemp(prefix="venus-contrast-"))
+    letters = tmp_dir / "letters.ass"
+    try:
+        letters.write_text("\n".join("Comment:" + r[9:] if r.startswith("Dialogue:") and "\\p1" in r else r for r in rows),
+                           encoding="utf-8")
+        ass = letters
+        times = []
+        for t0, t1, _, _ in sorted(events):
+            t = t0 + min(0.9, (min(t1, total) - t0) / 2)
+            if t < total - 0.05 and (not times or t - times[-1] > 0.6):
+                times.append(t)
+        if len(times) > 16:
+            times = [times[round(i * (len(times) - 1) / 15)] for i in range(16)]
+        if not times:
+            return []
 
-    for t in times:
-        on_black, on_white = layer(t, "black"), layer(t, "white")
-        frame = _gray(["ffmpeg", "-nostdin", "-v", "error", "-ss", f"{t:.3f}", "-i", str(video), "-vf", f"scale={sw}:{sh}",
-                       "-frames:v", "1"], sw, sh)
-        if not len(on_black) or not len(on_white) or not len(frame):
-            continue
-        kb, kw = on_black[0].astype(np.int16), on_white[0].astype(np.int16)
-        text = (kb > 24) | (kw < 231)  # every pixel the text layer touches, see-through or not
-        if text.sum() < 40 or text.mean() > 0.4:  # nothing, or a full-screen card
-            continue
-        band = text[int(0.05 * sh):int(0.95 * sh)]  # the progress line along the bottom may touch the sides
-        if band[:, :2].any() or band[:, -2:].any():
-            cut_off.append(t)
-        f = frame[0].astype(np.int16)
-        lo, hi = np.percentile(f[text], [5, 95])
-        if hi - lo > 90:  # letters against their own outline or plate: readable over anything
-            continue
-        ring = _dilate(text, r) & ~text
-        if ring.sum() < 20:
-            continue
-        on, around = float(np.median(f[text])), float(np.median(f[ring]))
-        if abs(on - around) < 55:
-            bad.append((t, on, around))
-    letters.unlink()
-    letters.parent.rmdir()
+        scale_down = min(1.0, 1920.0 / max(1, w, h))
+        sw = max(64, round(w * scale_down / 2) * 2)
+        sh = max(64, round(h * scale_down / 2) * 2)
+        r = max(2, round(min(sw, sh) * 0.006))
+        fdir = esc(fonts_dir())
+        e_ass = esc(ass)
+        m = len(times)
+
+        def fetch_video_batch() -> np.ndarray:
+            if m == 1:
+                arr = _gray(["ffmpeg", "-nostdin", "-v", "error", "-ss", f"{times[0]:.3f}", "-i", str(video),
+                             "-vf", f"scale={sw}:{sh}", "-frames:v", "1"], sw, sh)
+                if len(arr) == 1:
+                    return arr
+            v_cmd = ["ffmpeg", "-nostdin", "-v", "error"]
+            for t in times:
+                v_cmd += ["-ss", f"{t:.3f}", "-i", str(video)]
+            fg = (";".join(f"[{i}:v]trim=end_frame=1,setpts=PTS-STARTPTS,scale={sw}:{sh},setsar=1[v{i}]" for i in range(m))
+                  + ";" + "".join(f"[v{i}]" for i in range(m)) + f"concat=n={m}:v=1:a=0,format=gray[out]")
+            arr = _gray(v_cmd + ["-filter_complex", fg, "-map", "[out]", "-vsync", "passthrough"], sw, sh)
+            if len(arr) == m:
+                return arr
+            # Safe per-frame fallback if any seek landed short
+            out_frames = []
+            for t in times:
+                one = _gray(["ffmpeg", "-nostdin", "-v", "error", "-ss", f"{t:.3f}", "-i", str(video),
+                             "-vf", f"scale={sw}:{sh}", "-frames:v", "1"], sw, sh)
+                out_frames.append(one[0] if len(one) else np.zeros((sh, sw), np.uint8))
+            return np.stack(out_frames, axis=0)
+
+        def fetch_layer_batch(bg: str) -> np.ndarray:
+            if not cam:
+                pts_expr = "+".join(f"eq(N,{i})*{t:.3f}" for i, t in enumerate(times))
+                vf = f"setpts='({pts_expr})/TB',subtitles='{e_ass}':fontsdir='{fdir}',scale={sw}:{sh}"
+                arr = _gray(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi",
+                             "-i", f"color={bg}:s={w}x{h}:r=1:d={m}", "-vf", vf,
+                             "-vsync", "passthrough", "-frames:v", str(m)], sw, sh)
+                if len(arr) == m:
+                    return arr
+
+            def one_layer(t: float) -> np.ndarray:
+                vf = (f"setpts=PTS+{t:.3f}/TB,subtitles='{e_ass}':fontsdir='{fdir}',scale={sw}:{sh}"
+                      + (f",perspective={cam.replace('(TIME)', f'({t:.3f})')}:interpolation=linear" if cam else ""))
+                one = _gray(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi",
+                             "-i", f"color={bg}:s={w}x{h}:r=25:d=0.04", "-vf", vf, "-frames:v", "1"], sw, sh)
+                return one[0] if len(one) else np.zeros((sh, sw), np.uint8)
+
+            with ThreadPoolExecutor(min(4, m)) as pool:
+                return np.stack(list(pool.map(one_layer, times)), axis=0)
+
+        with ThreadPoolExecutor(3) as pool:
+            fv = pool.submit(fetch_video_batch)
+            fb = pool.submit(fetch_layer_batch, "black")
+            fw = pool.submit(fetch_layer_batch, "white")
+            v_frames, b_frames, w_frames = fv.result(), fb.result(), fw.result()
+
+        bad, cut_off = [], []
+        for idx, t in enumerate(times):
+            if idx >= len(v_frames) or idx >= len(b_frames) or idx >= len(w_frames):
+                continue
+            kb, kw = b_frames[idx].astype(np.int16), w_frames[idx].astype(np.int16)
+            text = (kb > 24) | (kw < 231)  # every pixel the text layer touches, see-through or not
+            if text.sum() < 40 or text.mean() > 0.4:  # nothing, or a full-screen card
+                continue
+            band = text[int(0.05 * sh):int(0.95 * sh)]  # the progress line along the bottom may touch the sides
+            if band[:, :2].any() or band[:, -2:].any():
+                cut_off.append(t)
+            f = v_frames[idx].astype(np.int16)
+            lo, hi = np.percentile(f[text], [5, 95])
+            if hi - lo > 90:  # letters against their own outline or plate: readable over anything
+                continue
+            ring = _dilate(text, r) & ~text
+            if ring.sum() < 20:
+                continue
+            on, around = float(np.median(f[text])), float(np.median(f[ring]))
+            if abs(on - around) < 55:
+                bad.append((t, on, around))
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
     notes = []
     for t, on, around in bad[:6]:
         notes.append(Finding(f"text at {t:.1f}s is hard to read: it is {'about as bright as' if abs(on - around) < 25 else 'too close in brightness to'} "

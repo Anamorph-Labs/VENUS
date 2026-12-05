@@ -45,6 +45,10 @@ def settled(sc: dict, t0: float, t1: float) -> float:
             last = max(last, float(p.get("at", 0.3)) + 0.7)  # the panel is down and lit
     if isinstance(sc.get("card"), dict) and sc["card"].get("from_full"):
         last = max(last, 1.6)
+    if isinstance(sc.get("steps"), list) and sc["steps"]:
+        step_times = [float(st.get("at", L * idx / max(1, len(sc["steps"])))) + 0.15 for idx, st in enumerate(sc["steps"]) if isinstance(st, dict)]
+        if step_times:
+            last = max(last, max(step_times))
     at = max(L * 0.8, last)
     end = L - 0.12
     if isinstance(sc.get("grow"), dict):  # catch it before its picture grows into the next shot
@@ -94,11 +98,20 @@ def sheet(frames: list[tuple[Path, str]], dst: Path, cols: int = 3) -> None:
 def make(sb: dict, size: str, out_dir: Path, build, moving: bool = True, only: list[int] | None = None) -> list[Path]:
     """Draw the storyboard, keep one still per scene in out_dir (and a short moving
     preview of each, unless moving is False), delete the working video."""
+    from .layout import render_scale
+
     out_dir.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="venus-stills-", dir=out_dir))
     try:
         video = work / "stills.mp4"
-        build(sb, video, size)
+        sb_1x = dict(sb)
+        sb_1x["_no_cache"] = True
+        with render_scale(1):
+            build(sb_1x, video, size)
+        if "_spans" in sb_1x:
+            sb["_spans"] = sb_1x["_spans"]
+        if "_why" in sb_1x:
+            sb["_why"] = sb_1x["_why"]
         files = []
         keep = [i for i in range(len(sb["scenes"])) if only is None or i + 1 in only]
         for i in keep:

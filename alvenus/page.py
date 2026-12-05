@@ -941,10 +941,12 @@ def _placed(pr: Image.Image, spec: dict, w: int, h: int, m: int, lift: float = 0
     img, _ = _shadowed(img, max(2, int(m * (0.01 + 0.03 * lift))), int(m * (0.008 + 0.04 * lift)), 0.42 - 0.15 * lift)
     x = spec["x"] * w - img.width / 2
     y = spec["y"] * h - img.height / 2 - m * 0.05 * lift
-    return img, (round(x), round(y))
+    return img, (x, y)
 
 
 def drop_scene(sc: dict, d: float, w: int, h: int, fps: float, out: Path) -> None:
+    from .easing import ease as physics_ease, motion_blur_frame, motion_blur_params
+
     m = min(w, h)
     back = paper(w, h, 5)
     for n, (f, start, spec) in enumerate(sc.get("_pile") or []):  # the prints already there
@@ -956,22 +958,45 @@ def drop_scene(sc: dict, d: float, w: int, h: int, fps: float, out: Path) -> Non
     pw, ph = _print_size(sc["file"], w, h, spec["size"])
     src = frames_of(sc["file"], pw, ph, fps, float(sc.get("from", 0)), d)
     fall = 0.28
+    drop_cfg = sc.get("drop") if isinstance(sc.get("drop"), dict) else {}
+    ez = drop_cfg.get("easing") or sc.get("easing") or sc.get("_easing") or "bouncy"
+    ang, samples = motion_blur_params(
+        drop_cfg,
+        float(sc.get("shutter_angle", sc.get("_shutter_angle", 0.0))),
+        int(sc.get("motion_samples", sc.get("_motion_samples", 1))),
+    )
     wr = Writer(out, w, h, fps)
     try:
         for i in range(max(1, round(d * fps))):
-            t = i / fps - spec["at"]
+            t_cur = i / fps
+            t = t_cur - spec["at"]
             fr = next(src)
             if t < 0:
                 wr.put(back)
                 continue
-            p = min(1.0, t / fall)
-            lift = (1 - _ease_out(p)) if p < 1 else max(0.0, 0.03 * math.sin((t - fall) * 30) * math.exp(-(t - fall) * 12))
-            img, xy = _placed(_print(fr, spec["border"]), spec, w, h, m, lift)
-            if p < 1:
-                a = np.asarray(img).copy()
-                a[..., 3] = (a[..., 3] * min(1.0, p * 3)).astype(np.uint8)
-                img = Image.fromarray(a)
-            wr.put(_paste(back, img, xy))
+            printed = _print(fr, spec["border"])
+
+            def _at(tau: float, _fr_img=printed) -> Image.Image:
+                tt = tau - spec["at"]
+                if tt < 0:
+                    return Image.fromarray(back)
+                p = min(1.0, tt / fall)
+                if p < 1:
+                    lift = max(0.0, 1.0 - physics_ease(ez, p))
+                else:
+                    lift = max(0.0, 0.03 * math.sin((tt - fall) * 30) * math.exp(-(tt - fall) * 12))
+                img, xy = _placed(_fr_img, spec, w, h, m, lift)
+                if p < 1:
+                    a = np.asarray(img).copy()
+                    a[..., 3] = (a[..., 3] * min(1.0, p * 3)).astype(np.uint8)
+                    img = Image.fromarray(a)
+                return Image.fromarray(_paste(back, img, xy))
+
+            if ang > 0.0 and samples > 1 and t <= fall + 0.35:
+                blurred = motion_blur_frame(_at, t_cur, fps, shutter_angle=ang, samples=samples)
+                wr.put(np.asarray(blurred.convert("RGB"), dtype=np.uint8))
+            else:
+                wr.put(np.asarray(_at(t_cur).convert("RGB"), dtype=np.uint8))
     finally:
         wr.close()
 

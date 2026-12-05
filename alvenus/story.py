@@ -17,10 +17,11 @@ import json
 import os
 import re
 import tempfile
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from .media import duration, has_video, run, video_size
+from .media import duration, has_video, intermediate_encode, run, scene_workers, video_size
 
 PANEL = "0x111317"
 IMAGES = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff"}
@@ -28,7 +29,7 @@ IMAGES = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff"}
 
 def _still(f: str) -> bool:
     return Path(f).suffix.lower() in IMAGES or not has_video(f)
-KINDS = {"clip", "image", "title", "text", "stat", "chart", "line_chart", "quote", "timeline", "map", "split", "list", "compare", "archive", "slam", "date", "scramble", "chat"}
+KINDS = {"clip", "image", "title", "text", "stat", "chart", "line_chart", "quote", "timeline", "map", "split", "list", "compare", "archive", "slam", "date", "scramble", "chat", "bento", "code"}
 EXAMPLE = {
     "aspect": "16:9", "look": "natural", "accent": "#FFD23F", "music": "song.mp3", "voiceover": None,
     "transition": "crossfade", "transition_seconds": 0.4, "cut_on_beat": True, "captions": True, "progress": False,
@@ -177,6 +178,29 @@ def load(path: Path, data: dict | None = None) -> dict:
     for i, sc in enumerate(sb.get("scenes") or []):
         if sc.get("_job") and unwritten(sc):
             continue  # a laid-out beat the AI has not written yet: the story check reports it, nothing is built from it
+        if sc.get("type") == "chart":
+            from .charts import normalize_chart_data
+
+            try:
+                normalize_chart_data(sc)
+            except ValueError as e:
+                problems.append(f"scene {i + 1}: {e}")
+        if sc.get("type") == "bento":
+            cards = sc.get("cards")
+            if not isinstance(cards, list) or not cards or not all(isinstance(c, dict) for c in cards):
+                problems.append(f"scene {i + 1}: a bento scene needs \"cards\": [{{'label': ..., 'value': ...}}, ...]")
+        if sc.get("type") == "code":
+            from .codecard import CHROMES, MODES, THEMES
+
+            raw_code = sc.get("code")
+            if not raw_code or (isinstance(raw_code, str) and not raw_code.strip()):
+                problems.append(f"scene {i + 1}: a code scene needs non-empty \"code\"")
+            if sc.get("mode") and str(sc["mode"]).lower() not in MODES:
+                problems.append(f"scene {i + 1}: mode {sc['mode']!r}: choose one of {', '.join(MODES)}")
+            if sc.get("theme") and str(sc["theme"]).lower() not in THEMES:
+                problems.append(f"scene {i + 1}: theme {sc['theme']!r}: choose one of {', '.join(THEMES)}")
+            if sc.get("chrome") and str(sc["chrome"]).lower() not in CHROMES:
+                problems.append(f"scene {i + 1}: chrome {sc['chrome']!r}: choose one of {', '.join(CHROMES)}")
         if sc.get("type") == "list" and not (isinstance(sc.get("items"), list) and 1 <= len(sc["items"]) <= 6):
             problems.append(f"scene {i + 1}: a list scene needs \"items\": 1 to 6 short lines")
         if sc.get("type") == "compare" and not all(isinstance(sc.get(k), dict) and sc[k].get("title") for k in ("left", "right")):
@@ -253,6 +277,26 @@ def load(path: Path, data: dict | None = None) -> dict:
             float(sb["music_stop"])
         except (TypeError, ValueError):
             problems.append("music_stop: the second the music cuts dead, e.g. 27.1")
+    from .easing import EASING_NAMES, is_valid_easing
+
+    for i, sc in enumerate([sb] + list(sb.get("scenes") or [])):
+        where = "storyboard" if i == 0 else f"scene {i}"
+        if sc.get("easing") is not None and not is_valid_easing(sc["easing"]):
+            problems.append(f"{where}: easing {sc['easing']!r}: choose {', '.join(EASING_NAMES[:8])}... or cubic-bezier(x1,y1,x2,y2)")
+        if sc.get("shutter_angle") is not None:
+            try:
+                ang = float(sc["shutter_angle"])
+                if not (0.0 <= ang <= 360.0):
+                    problems.append(f"{where}: shutter_angle must be between 0 and 360 degrees")
+            except (TypeError, ValueError):
+                problems.append(f"{where}: shutter_angle must be a number between 0 and 360")
+        if sc.get("motion_samples") is not None:
+            try:
+                ms = int(sc["motion_samples"])
+                if not (1 <= ms <= 16):
+                    problems.append(f"{where}: motion_samples must be between 1 and 16")
+            except (TypeError, ValueError):
+                problems.append(f"{where}: motion_samples must be a whole number between 1 and 16")
     if problems:
         raise SystemExit("storyboard problems:\n  " + "\n  ".join(problems))
     return sb
@@ -299,12 +343,17 @@ def _cover(w: int, h: int) -> str:
     return f"scale={w}:{h}:force_original_aspect_ratio=increase{sharp},crop={w}:{h},setsar=1"
 
 
-def _push(d: float, fps: float, amount: float) -> str:
+def _push(d: float, fps: float, amount: float, easing: str | None = None) -> str:
     if not amount:
         return ""
     n = max(1, round(d * fps))
     z0, z1 = (1.0, 1 + amount) if amount > 0 else (1 - amount, 1.0)
-    z = f"({z0:.4f}+{z1 - z0:.4f}*min(on/{n},1))"
+    prog = f"min(on/{n},1)"
+    if easing:
+        from .easing import ffmpeg_ease
+
+        prog = ffmpeg_ease(easing, prog)
+    z = f"({z0:.4f}+{z1 - z0:.4f}*{prog})"
     corners = [("W/2-W/2/", "H/2-H/2/"), ("W/2+W/2/", "H/2-H/2/"), ("W/2-W/2/", "H/2+H/2/"), ("W/2+W/2/", "H/2+H/2/")]
     return ",perspective=" + ":".join(f"x{i}='{a}{z}':y{i}='{b}{z}'" for i, (a, b) in enumerate(corners)) + ":interpolation=cubic:eval=frame"
 
@@ -321,6 +370,67 @@ def progress(stage: str, done: int = 0, of: int = 0) -> None:
         pass
 
 
+def _apply_modifiers(out: Path, sc: dict, d: float, w: int, h: int, fps: float, k: int, design_only: bool = False) -> None:
+    """Run all active frame modifiers (frame, pin, grow, overlays) and node-graph tools in a single pass."""
+    from . import motion
+    from .page import is_page
+    from .paper import ff_tools, tools_on
+
+    mods = []
+    if design_only:
+        if motion.has_overlay(sc):
+            mods.append(motion.OverlayModifier(sc, d, w, h, fps))
+        tools = []
+    else:
+        if sc.get("frame"):
+            from .archive import FrameModifier
+
+            mods.append(FrameModifier(sc["frame"], d, w, h, fps, k))
+        from .pinned import PinModifier, has_pin
+
+        if has_pin(sc) and not is_page(sc):
+            mods.append(PinModifier(sc, d, w, h, fps))
+        from .grow import GrowModifier, has_grow
+
+        if has_grow(sc) and not is_page(sc):
+            mods.append(GrowModifier(sc, d, w, h, fps))
+        if motion.has_overlay(sc) and not is_page(sc):
+            mods.append(motion.OverlayModifier(sc, d, w, h, fps))
+        tools = [t for b in ("background", "picture", "output") for t in tools_on(sc, b)]
+
+    if not mods and not tools:
+        return
+    if not mods and tools:
+        raw = out.with_name(out.stem + ".raw.mp4")
+        out.rename(raw)
+        try:
+            g = ff_tools(tools, "0:v", "t", min(w, h), "tt") + ["[t]format=yuv420p[v]"]
+            run(["ffmpeg", "-nostdin", "-y", "-v", "error", "-i", str(raw), "-filter_complex", ";".join(g), "-map", "[v]",
+                 "-an", *intermediate_encode(w, h, 14), str(out)])
+        finally:
+            raw.unlink(missing_ok=True)
+        return
+
+    fc = ""
+    if tools:
+        g = ff_tools(tools, "0:v", "t", min(w, h), "tt") + ["[t]format=yuv420p[v]"]
+        fc = ";".join(g)
+    raw = out.with_name(out.stem + ".mod.mp4")
+    out.rename(raw)
+    wr = motion.Writer(out, w, h, fps, filter_complex=fc)
+    try:
+        for i, frame in enumerate(motion.frames_of(str(raw), w, h, fps, 0.0, d)):
+            t = i / fps
+            for m in mods:
+                frame = m.step(frame, t)
+            wr.put(frame)
+    finally:
+        wr.close()
+        raw.unlink(missing_ok=True)
+        for m in mods:
+            m.close()
+
+
 def _scene_video(sc: dict, d: float, w: int, h: int, fps: float, out: Path, k: int) -> None:
     from . import motion
 
@@ -328,8 +438,7 @@ def _scene_video(sc: dict, d: float, w: int, h: int, fps: float, out: Path, k: i
         from .paper import scene_video
 
         scene_video(sc, d, w, h, fps, out, sc.get("_k", k), sc.get("_total", 1))
-        if motion.has_overlay(sc):  # stamps, strikes and hand-drawn notes over the page
-            motion.overlay(out, sc, d, w, h, fps)
+        _apply_modifiers(out, sc, d, w, h, fps, sc.get("_k", k), design_only=True)
         return
     if sc["type"] in ("slam", "date", "scramble"):
         from .typecards import scene_video as card_video
@@ -343,6 +452,18 @@ def _scene_video(sc: dict, d: float, w: int, h: int, fps: float, out: Path, k: i
         from .chatui import chat_scene
 
         chat_scene(sc, d, w, h, fps, out)
+    elif sc["type"] == "chart" and not sc.get("file"):
+        from .charts import scene_video as chart_video
+
+        chart_video(sc, d, w, h, fps, out, accent=sc.get("_accent", "#FFD23F"), bg_mode=sc.get("_bg", "dark"))
+    elif sc["type"] == "bento":
+        from .charts import bento_scene_video
+
+        bento_scene_video(sc, d, w, h, fps, out, accent=sc.get("_accent", "#FFD23F"), bg_mode=sc.get("_bg", "dark"))
+    elif sc["type"] == "code":
+        from .codecard import scene_video as code_video
+
+        code_video(sc, d, w, h, fps, out, accent=sc.get("_accent", "#FFD23F"))
     elif motion.has_picture(sc):  # a print scanned and lifted, a tilted card, or a still brought to life
         motion.picture(sc, d, w, h, fps, out)
     else:
@@ -351,32 +472,7 @@ def _scene_video(sc: dict, d: float, w: int, h: int, fps: float, out: Path, k: i
             from .screencam import apply
 
             apply(out, w, h, fps)
-    if sc.get("frame"):
-        from .archive import add_frame
-
-        add_frame(out, sc["frame"], d, w, h, fps, sc.get("_k", k))
-    from .page import is_page
-    from .pinned import apply as pin_apply, has_pin
-
-    if has_pin(sc) and not is_page(sc):  # screens, cards or keys laid onto a table or wall in the shot
-        pin_apply(out, sc, d, w, h, fps)
-    from .grow import apply as grow_apply, has_grow
-
-    if has_grow(sc) and not is_page(sc):  # a photo in the shot grows into the next shot
-        grow_apply(out, sc, d, w, h, fps)
-    if motion.has_overlay(sc) and not is_page(sc):  # stamps, strikes and hand-drawn notes, drawn over the scene's picture
-        motion.overlay(out, sc, d, w, h, fps)  # (a page draws its own, so they move with its camera)
-    from .paper import ff_tools, tools_on
-
-    # node-graph tools on a plain scene work on its whole picture (it is one layer)
-    tools = [t for b in ("background", "picture", "output") for t in tools_on(sc, b)]
-    if tools:
-        raw = out.with_name(out.stem + ".raw.mp4")
-        out.rename(raw)
-        g = ff_tools(tools, "0:v", "t", min(w, h), "tt") + ["[t]format=yuv420p[v]"]
-        run(["ffmpeg", "-nostdin", "-y", "-v", "error", "-i", str(raw), "-filter_complex", ";".join(g), "-map", "[v]",
-             "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "14", "-pix_fmt", "yuv420p", str(out)])
-        raw.unlink()
+    _apply_modifiers(out, sc, d, w, h, fps, sc.get("_k", k), design_only=False)
 
 
 def _skip_stray(scenes: list[dict], fps: float) -> list[str]:
@@ -429,8 +525,9 @@ def _page_words(sb: dict, scenes: list[dict], starts: list[float], lengths: list
 def _plain_scene(sc: dict, d: float, w: int, h: int, fps: float, out: Path) -> None:
     kind = sc["type"]
     base = ["ffmpeg", "-nostdin", "-y", "-v", "error"]
-    enc = ["-t", f"{d:.3f}", "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "14", "-pix_fmt", "yuv420p", "-r", f"{fps:g}", str(out)]
+    enc = ["-t", f"{d:.3f}", "-an", *intermediate_encode(w, h, 14), "-r", f"{fps:g}", str(out)]
     media = sc.get("file") if kind in ("clip", "image", "title", "text", "quote", "stat") else None
+    ez = sc.get("easing") or sc.get("_easing")
     if kind == "split":
         L, R = sc["left"]["file"], sc["right"]["file"]
         vertical = h > w
@@ -441,7 +538,7 @@ def _plain_scene(sc: dict, d: float, w: int, h: int, fps: float, out: Path) -> N
             args += (["-loop", "1"] if _still(f) else ["-ss", f"{float(sc.get('from', 0)):.3f}"]) + ["-t", f"{d + 0.2:.3f}", "-i", f]
         lw = max(3, round(3 * min(w, h) / 1080))  # the dividing line keeps its weight at any size
         line = f"drawbox=x={'0' if vertical else f'iw-{lw}'}:y={f'ih-{lw}' if vertical else '0'}:w={'iw' if vertical else lw}:h={lw if vertical else 'ih'}:color=white@0.9:t=fill"
-        run(args + ["-filter_complex", f"[0:v]fps={fps:g},{_cover(hw, hh)}{_push(d, fps, 0.05)}[a];[1:v]fps={fps:g},{_cover(hw, hh)}{_push(d, fps, 0.05)},"
+        run(args + ["-filter_complex", f"[0:v]fps={fps:g},{_cover(hw, hh)}{_push(d, fps, 0.05, ez)}[a];[1:v]fps={fps:g},{_cover(hw, hh)}{_push(d, fps, 0.05, ez)},"
                     f"{line}[b];[a][b]{stack}=inputs=2,scale={w}:{h},setsar=1,format=yuv420p[v]", "-map", "[v]"] + enc)
         return
     if media:
@@ -452,9 +549,9 @@ def _plain_scene(sc: dict, d: float, w: int, h: int, fps: float, out: Path) -> N
         if sc.get("_move"):  # its share of the one camera that carries across the cuts (flow.py)
             from .flow import ffmpeg_move
 
-            cam = ffmpeg_move(d, fps, sc["_move"])
+            cam = ffmpeg_move(d, fps, sc["_move"], easing=ez)
         else:
-            cam = _push(d, fps, push)
+            cam = _push(d, fps, push, easing=ez)
         inp = (["-loop", "1"] if _still(media) else ["-ss", f"{float(sc.get('from', 0)):.3f}"]) + ["-t", f"{d + 0.2:.3f}", "-i", media]
         hold = f",tpad=stop_mode=clone:stop_duration={d:.3f}" if not _still(media) else ""  # a clip that runs out holds its last frame
         run(base + inp + ["-vf", f"fps={fps:g},{_cover(w, h)}{cam}{tail}{hold},format=yuv420p"] + enc)
@@ -482,6 +579,16 @@ def _scene_key(sc: dict, d: float, w: int, h: int, fps: float) -> str:
              "subtitle", "note", "year", "tag", "detail", "credit"}
     keep = {k: v for k, v in sc.items() if k not in words and k != "_k" and not k.startswith(("words_", "mark_"))
             and not (sc["type"] == "compare" and k in ("left", "right"))}
+    if (sc["type"] == "chart" and not sc.get("file")) or sc["type"] in ("bento", "code"):
+        from .layout import ssaa_scale
+
+        keep = {k: v for k, v in sc.items() if k != "_k" and not k.startswith(("words_", "mark_"))}
+        keep["_ssaa"] = ssaa_scale()
+        if sc["type"] == "code":
+            from .codecard import VERSION as _gfx_v
+        else:
+            from .charts import VERSION as _gfx_v
+        keep["_gfx_v"] = _gfx_v
     if sc.get("_design"):
         from .paper import inside
 
@@ -562,13 +669,13 @@ def apply_crops(scenes: list[dict], cache: Path) -> None:
             x, y, bw, bh = box
             vf = f"crop=trunc(iw*{bw:.5f}/2)*2:trunc(ih*{bh:.5f}/2)*2:trunc(iw*{x:.5f}):trunc(ih*{y:.5f})"
             part = dst.with_name("part-" + dst.name)
-            enc = ["-frames:v", "1"] if still else ["-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "12", "-pix_fmt", "yuv420p"]
+            enc = ["-frames:v", "1"] if still else ["-an", *intermediate_encode(1920, 1080, 12)]
             run(["ffmpeg", "-nostdin", "-y", "-v", "error", "-i", f, "-vf", vf] + enc + [str(part)])
             part.replace(dst)
         sc["_uncropped"], sc["file"] = f, str(dst)
 
 
-def build(sb: dict, out: Path, size: str, fps: float = 30.0) -> list[str]:
+def build(sb: dict, out: Path, size: str, fps: float = 30.0, mark: bool = False) -> list[str]:
     from .cut import TRANSITIONS, join_pair
     from .finish import finish, open_spec
     from .graphics import Chart, MapCard, Pin, Quote, Stat, Timeline
@@ -585,7 +692,17 @@ def build(sb: dict, out: Path, size: str, fps: float = 30.0) -> list[str]:
         sc["_bg"], sc["_accent"] = sb.get("background", "dark"), sb.get("accent", "#FFD23F")
         if sb.get("fonts"):
             sc["_fonts"] = sb["fonts"]
-        footage = sc.get("file") or sc["type"] in ("clip", "image", "map", "split", "archive", "slam", "date", "scramble", "chat")
+        if sb.get("easing") is not None and "easing" not in sc:
+            sc["_easing"] = sb["easing"]
+        if sb.get("shutter_angle") is not None and "shutter_angle" not in sc:
+            sc["_shutter_angle"] = sb["shutter_angle"]
+        if sb.get("motion_samples") is not None and "motion_samples" not in sc:
+            sc["_motion_samples"] = sb["motion_samples"]
+        footage = (
+            sc.get("file")
+            or sc["type"] in ("clip", "image", "map", "split", "archive", "slam", "date", "scramble", "chat", "bento", "code")
+            or (sc["type"] == "chart" and not sc.get("file"))
+        )
         sc["_dir"] = 0 if footage or not moving else (1 if k % 2 == 0 else -1)
         sc["_verse"] = sc["type"] == "quote" and (sc.get("style") or sb.get("quote_style")) == "verse"
     howto = (sb.get("brief") or {}).get("kind") == "how-to" or sb.get("how_to")
@@ -640,38 +757,69 @@ def build(sb: dict, out: Path, size: str, fps: float = 30.0) -> list[str]:
     tmp = Path(tempfile.mkdtemp(prefix="alvenus-s-", dir=out.parent))
     notes: list[str] = list(page_notes)
     try:
+        import shutil
+
+        from .cache import SceneCache
+
         seg = [L + (td if i < len(scenes) - 1 else 0.0) for i, L in enumerate(lengths)]
-        # Each scene's picture is kept, keyed by everything that shapes it, so
-        # changing one scene (or only words, sound or titles) redraws only that one.
-        cache = out.parent / ".venus-cache" / out.stem
-        cache.mkdir(parents=True, exist_ok=True)
+        sc_cache = SceneCache(Path(sb["_cache_dir"]) if sb.get("_cache_dir") else None)
+        use_cache = not sb.get("_no_cache") and sc_cache.enabled
         keys = [_scene_key(scenes[i], seg[i], w, h, fps) for i in range(len(scenes))]
-        todo = [i for i in range(len(scenes)) if not (cache / f"{keys[i]}.mp4").exists()]
-        for left in cache.glob("venus-p-*"):  # working folders a stopped build left behind
-            if left.is_dir():
-                import shutil
-
-                shutil.rmtree(left, ignore_errors=True)
-        drawn = [len(scenes) - len(todo)]
-        progress("drawing", drawn[0], len(scenes))
-
-        def one(i: int) -> None:
-            # drawn under a working name, kept under its real one only when whole: a build that is
-            # stopped (Studio's Stop) or crashes never leaves a half scene that a later build would reuse
-            part = cache / f"part-{keys[i]}.mp4"
-            _scene_video(scenes[i], seg[i], w, h, fps, part, i)
-            part.replace(cache / f"{keys[i]}.mp4")
-            drawn[0] += 1
+        if use_cache:
+            for left in sc_cache.root.glob("venus-p-*"):
+                if left.is_dir():
+                    shutil.rmtree(left, ignore_errors=True)
+            cached = {k: sc_cache.get(k) for k in set(keys)}
+            todo = [i for i, k in enumerate(keys) if cached[k] is None]
+            unique_todo: dict[str, int] = {}
+            for i in todo:
+                unique_todo.setdefault(keys[i], i)
+            drawn = [len(scenes) - len(todo)]
+            drawn_lock = threading.Lock()
             progress("drawing", drawn[0], len(scenes))
 
-        with ThreadPoolExecutor(max(1, min(3, (os.cpu_count() or 2) - 1))) as pool:
-            list(pool.map(one, todo))
+            def one_cached(item: tuple[str, int]) -> None:
+                key, i = item
+                part = sc_cache.part_path(key)
+                try:
+                    _scene_video(scenes[i], seg[i], w, h, fps, part, i)
+                    cached[key] = sc_cache.commit(key, part)
+                finally:
+                    part.unlink(missing_ok=True)
+                with drawn_lock:
+                    drawn[0] += sum(1 for idx in todo if keys[idx] == key)
+                    progress("drawing", drawn[0], len(scenes))
+
+            import contextvars
+
+            with ThreadPoolExecutor(scene_workers(len(unique_todo), w, h)) as pool:
+                futs = [pool.submit(contextvars.copy_context().run, one_cached, item) for item in unique_todo.items()]
+                for fut in futs:
+                    fut.result()
+            files = [cached[k] for k in keys]
+        else:
+            todo = list(range(len(scenes)))
+            drawn = [0]
+            drawn_lock = threading.Lock()
+            progress("drawing", 0, len(scenes))
+
+            def one_uncached(i: int) -> None:
+                part = tmp / f"s{i:04d}.mp4"
+                _scene_video(scenes[i], seg[i], w, h, fps, part, i)
+                with drawn_lock:
+                    drawn[0] += 1
+                    progress("drawing", drawn[0], len(scenes))
+
+            import contextvars
+
+            with ThreadPoolExecutor(scene_workers(len(todo), w, h)) as pool:
+                futs = [pool.submit(contextvars.copy_context().run, one_uncached, i) for i in todo]
+                for fut in futs:
+                    fut.result()
+            files = [tmp / f"s{i:04d}.mp4" for i in range(len(scenes))]
         progress("joining", len(scenes), len(scenes))
-        for f in cache.glob("*.mp4"):  # only the current version of each scene is kept
-            if f.stem not in keys:
-                f.unlink()
-        files = [cache / f"{k}.mp4" for k in keys]
         sb["_redrawn"] = todo
+        sb["_scene_files"] = [str(f) for f in files] if use_cache else []
         # Join with transitions; the sound bed is the voiceover, or silence.
         args = ["ffmpeg", "-nostdin", "-y", "-v", "error"]
         for f in files:
@@ -701,7 +849,7 @@ def build(sb: dict, out: Path, size: str, fps: float = 30.0) -> list[str]:
             parts.append(f"[{len(files)}:a]aformat=sample_rates=48000:channel_layouts=stereo[aj]")
         base = out.with_name(out.stem + ".base.mp4")
         run(args + ["-filter_complex", ";".join(parts), "-map", "[vj]", "-map", "[aj]", "-t", f"{total:.3f}",
-                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "14", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", str(base)])
+                    *intermediate_encode(w, h, 14), "-c:a", "aac", "-b:a", "192k", str(base)])
     finally:
         for f in tmp.glob("*"):
             f.unlink()
@@ -772,7 +920,7 @@ def build(sb: dict, out: Path, size: str, fps: float = 30.0) -> list[str]:
             kinetic.append((i, {re.sub(r"[^\w']", "", x.lower()) for p in sc.get("big_words") or [] for x in str(p).split()} - {""}))
         elif kind == "stat":
             stats.append(Stat(i, str(sc.get("value", "")), sc.get("label", "")))
-        elif kind == "chart":
+        elif kind == "chart" and sc.get("file") and sc.get("bars"):
             charts.append(Chart(i, [(str(a), float(b)) for a, b in sc.get("bars", [])], sc.get("title", "")))
         elif kind == "line_chart":
             lcharts.append(Chart(i, [(str(a), float(b)) for a, b in sc.get("points", [])], sc.get("title", ""),
@@ -857,7 +1005,7 @@ def build(sb: dict, out: Path, size: str, fps: float = 30.0) -> list[str]:
                 if sc[side].get("label"):
                     lower.append((i, side, sc[side]["label"]))
     sfx = [(starts[i] + td / 2, "whoosh") for i in range(1, len(scenes))
-           if td and scenes[i].get("transition", trans) in ("whip", "slide", "zoom", "flash", "circle", "glitch", "trail")]
+           if td and scenes[i].get("transition", trans) in ("whip", "slide", "swish", "zoom", "flash", "circle", "glitch", "trail")]
     sfx += [(t, "pop") for t in pops]
     from .motion import stamp_times
 
@@ -945,7 +1093,8 @@ def build(sb: dict, out: Path, size: str, fps: float = 30.0) -> list[str]:
                         sfx=None if sb.get("sound_effects") is False else sfx, line_charts=lcharts, quotes=quotes,
                         progress=bool(sb.get("progress")), scene_marks=starts[1:], maps=maps, timelines=tls,
                         kinetic_lines=kinetic, titles=titles, title_style=sb.get("title_style", "track"), more_events=more, camera=[spans[i] for i, sc in enumerate(scenes) if sc["_dir"]],
-                        split_labels=[(spans[i], side, lab) for i, side, lab in lower])
+                        split_labels=[(spans[i], side, lab) for i, side, lab in lower], mark=mark,
+                        stems_dir=Path(sb["_stems_dir"]) if sb.get("_stems_dir") else None)
     finally:
         graphics.PANELS = True
         style_.CAPTION_MODE = "pop"
@@ -1011,7 +1160,7 @@ WHAT = {
     "chart": "bars comparing things", "line_chart": "a line showing change over time", "quote": "someone's words",
     "timeline": "dated moments in order", "map": "a map with pins", "split": "two pictures side by side",
     "list": "points that arrive one at a time", "compare": "two sides, one after the other", "clip": "footage",
-    "image": "a still picture with a slow move",
+    "image": "a still picture with a slow move", "bento": "KPI metric cards on a grid", "code": "syntax-highlighted code",
 }
 
 

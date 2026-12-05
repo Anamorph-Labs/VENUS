@@ -182,24 +182,36 @@ def lay(frame: np.ndarray, panel: _Panel, t: float) -> np.ndarray:
     return np.clip(f * (1 - al) + rgb * al, 0, 255).astype(np.uint8)
 
 
+class PinModifier:
+    """Single-pass frame-by-frame pinned panel overlay."""
+
+    def __init__(self, sc: dict, d: float, w: int, h: int, fps: float):
+        self.panels = [_Panel(s, w, h, fps, d) for s in specs(sc)]
+
+    def step(self, frame: np.ndarray, t: float) -> np.ndarray:
+        for p in self.panels:
+            frame = lay(frame, p, t)
+        return frame
+
+    def close(self) -> None:
+        for p in self.panels:
+            if p.frames is not None:
+                p.frames.close()
+
+
 def apply(out: Path, sc: dict, d: float, w: int, h: int, fps: float) -> None:
     """Lay the scene's pinned panels onto its finished picture."""
-    panels = [_Panel(s, w, h, fps, d) for s in specs(sc)]
+    mod = PinModifier(sc, d, w, h, fps)
     raw = out.with_name(out.stem + ".bare.mp4")
     out.replace(raw)
     wr = Writer(out, w, h, fps)
     try:
         for i, frame in enumerate(frames_of(str(raw), w, h, fps, 0.0, d)):
-            t = i / fps
-            for p in panels:
-                frame = lay(frame, p, t)
-            wr.put(frame)
+            wr.put(mod.step(frame, i / fps))
     finally:
         wr.close()
         raw.unlink(missing_ok=True)
-        for p in panels:
-            if p.frames is not None:
-                p.frames.close()
+        mod.close()
 
 
 def times(sc: dict) -> list[float]:

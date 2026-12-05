@@ -21,7 +21,7 @@ import re
 import time
 from dataclasses import dataclass
 
-GRAPHIC = {"text", "stat", "chart", "line_chart", "quote", "timeline", "list", "compare", "title"}
+GRAPHIC = {"text", "stat", "chart", "line_chart", "quote", "timeline", "list", "compare", "title", "bento", "code"}
 PICTURE = {"clip", "image", "split", "map", "archive"}
 GREETINGS = ("welcome", "hi ", "hi,", "hello", "hey ", "hey,", "in this video", "today we", "today i", "let's talk",
              "lets talk", "in today's", "have you ever wondered", "did you know")
@@ -50,7 +50,7 @@ class Finding:
 
 def words_of(sc: dict) -> list[str]:
     """Every word the scene puts on screen."""
-    bits = [str(sc.get(k) or "") for k in ("text", "caption", "label", "title", "who", "subtitle", "value", "detail", "tag")]
+    bits = [str(sc.get(k) or "") for k in ("text", "caption", "label", "title", "who", "subtitle", "value", "detail", "tag", "filename")]
     bits += [str(x) for x in sc.get("items") or [] if not isinstance(x, (list, tuple))]
     bits += [" ".join(str(y) for y in x) for x in sc.get("items") or [] if isinstance(x, (list, tuple))]
     for side in ("left", "right"):
@@ -58,6 +58,13 @@ def words_of(sc: dict) -> list[str]:
         if isinstance(s, dict):
             bits += [str(s.get("title") or ""), str(s.get("label") or "")] + [str(p) for p in s.get("points") or []]
     bits += [str(b[0]) for b in (sc.get("bars") or []) + (sc.get("points") or []) if isinstance(b, (list, tuple)) and b]
+    bits += [str(lb) for lb in (sc.get("labels") or [])]
+    for s in sc.get("series") or []:
+        if isinstance(s, dict) and s.get("name"):
+            bits.append(str(s["name"]))
+    for card in sc.get("cards") or []:
+        if isinstance(card, dict):
+            bits += [str(card.get(k) or "") for k in ("label", "value", "delta", "note")]
     bits += [str(p.get("label") or "") for p in sc.get("pins") or [] if isinstance(p, dict)]
     if isinstance(sc.get("callout"), dict):
         bits.append(str(sc["callout"].get("label") or ""))
@@ -85,7 +92,26 @@ def _content(words: list[str] | str) -> set[str]:
 def empty(sc: dict) -> str | None:
     """What a scene still lacks, or None when it has what its form needs."""
     t = sc.get("type")
-    need = {"text": ("text",), "title": ("text",), "stat": ("value",), "chart": ("bars",), "line_chart": ("points",),
+    if t == "chart":
+        has_bars = bool(sc.get("bars"))
+        has_series = bool(sc.get("series"))
+        if not has_bars and not has_series:
+            return "no bars or series yet"
+        return None
+    if t == "bento":
+        cards = sc.get("cards")
+        if not isinstance(cards, list) or not cards:
+            return "no cards yet"
+        for idx, card in enumerate(cards, 1):
+            if not isinstance(card, dict) or (card.get("value") in (None, "") and not card.get("label")):
+                return f"card {idx} has no value or label yet"
+        return None
+    if t == "code":
+        raw = sc.get("code")
+        if raw is None or (isinstance(raw, str) and not raw.strip()) or (isinstance(raw, list) and not any(str(x).strip() for x in raw)):
+            return "no code yet"
+        return None
+    need = {"text": ("text",), "title": ("text",), "stat": ("value",), "line_chart": ("points",),
             "quote": ("text",), "timeline": ("items",), "list": ("items",), "clip": ("file",), "image": ("file",),
             "archive": ("file",), "map": ("image", "pins"), "slam": ("text",), "date": ("text",), "scramble": ("text",),
             "chat": ("chat",)}.get(t, ())
@@ -103,7 +129,7 @@ def empty(sc: dict) -> str | None:
 def need_seconds(sc: dict) -> float:
     """About how long the scene's words take to read (graphics need a moment more)."""
     n = len(words_of(sc))
-    return 0.5 + 0.28 * n + (0.6 if sc.get("type") in ("chart", "line_chart", "timeline", "compare", "list") else 0.0)
+    return 0.5 + 0.28 * n + (0.6 if sc.get("type") in ("chart", "line_chart", "timeline", "compare", "list", "bento", "code") else 0.0)
 
 
 _NUM = re.compile(r"(?<![\w#])(\d[\d,]*(?:\.\d+)?)(\s?%|\s?(?:x|km|kg|mph|kmh|hrs?|hours?|years?|min|minutes?|percent|million|billion|k)\b)?", re.I)
@@ -125,6 +151,15 @@ def numbers(sc: dict) -> list[str]:
     if sc.get("type") in ("chart", "line_chart"):
         out += [f"{b[1]:g}" for b in (sc.get("bars") or []) + (sc.get("points") or [])
                 if isinstance(b, (list, tuple)) and len(b) > 1 and isinstance(b[1], (int, float))]
+        for s in sc.get("series") or []:
+            if isinstance(s, dict):
+                out += [f"{v:g}" for v in (s.get("values") or []) if isinstance(v, (int, float))]
+            elif isinstance(s, (int, float)):
+                out.append(f"{s:g}")
+    if sc.get("type") == "bento":
+        for card in sc.get("cards") or []:
+            if isinstance(card, dict) and card.get("value") not in (None, ""):
+                out.append(str(card["value"]))
     return out
 
 
@@ -136,7 +171,7 @@ def _norm_num(s: str) -> str:
         return s
 
 
-REVEALS = {"bloom", "cloud", "tear", "tiles", "circle", "trail", "whip", "zoom", "glitch", "ink", "leak", "flash", "slide", "wipe"}
+REVEALS = {"bloom", "cloud", "tear", "tiles", "circle", "trail", "whip", "slide", "swish", "zoom", "glitch", "ink", "leak", "flash", "wipe"}
 # (name in the notes, the storyboard setting that makes it): moves a scene can be given instead of a repeat
 MOVES = [("push-in", '"push": 0.08'), ("pull-out", '"push": -0.06'), ("pan left", '"move": "left"'),
          ("pan right", '"move": "right"'), ("rise", '"move": "up"'), ("descend", '"move": "down"'),
@@ -214,6 +249,20 @@ def check(sb: dict, learn: bool = True) -> list[Finding]:
         for f in [sc.get("file")] + [(sc.get(k) or {}).get("file") for k in ("left", "right") if isinstance(sc.get(k), dict)]:
             if pictures.is_picture(f) and (why := pictures.problem(f)):
                 add("picture-missing", "weak", i, f"the drawn picture can't be made ({why})", "pick names from: alvenus icons search WORDS")
+        if sc.get("type") == "chart" and empty(sc) is None:
+            from .charts import normalize_chart_data
+
+            try:
+                normalize_chart_data(sc)
+            except ValueError as e:
+                add("chart-data", "weak", i, str(e), "match series lengths with labels or use \"bars\"")
+        elif sc.get("type") == "bento" and isinstance(sc.get("cards"), list) and len(sc["cards"]) > 6:
+            add("bento-crowded", "note", i, f"{len(sc['cards'])} KPI cards is dense for one view", "keep at most 6 cards or split across two scenes")
+        elif sc.get("type") == "code" and empty(sc) is None:
+            raw_c = sc.get("code")
+            n_ln = len(raw_c) if isinstance(raw_c, list) else len(str(raw_c).splitlines())
+            if n_ln > 24:
+                add("code-long", "note", i, f"{n_ln} lines of code is small to read", "trim to the key lines (24 or fewer)")
 
     # hook
     first, fw = scenes[0], words_of(scenes[0])

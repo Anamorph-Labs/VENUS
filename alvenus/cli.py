@@ -465,8 +465,8 @@ def cmd_cut(a: argparse.Namespace) -> None:
     graphics_wanted = talk_on or bool(getattr(a, "behind", None)) or bool(getattr(a, "letterbox", None) or getattr(a, "place", None) or getattr(a, "datestamp", None)) or bool(lower_thirds or card_lines or highlights or stats or charts or line_charts or quotes or maps or timelines or kinetic or getattr(a, "progress", False))
     sfx = None
     if not getattr(a, "no_sfx", False):
-        sfx = [(t + c.tdur / 2, "whoosh") for c, t in zip(clips, positions(clips)) 
-               if c.transition in ("whip", "slide", "zoom", "flash", "circle", "glitch") and c.tdur > 0]  # dissolves and dips stay silent
+        sfx = [(t + c.tdur / 2, "whoosh") for c, t in zip(clips, positions(clips))
+               if c.transition in ("whip", "slide", "swish", "zoom", "flash", "circle", "glitch") and c.tdur > 0]  # dissolves and dips stay silent
     if sfx or cutaways or music or a.title or a.end_card or pop or a.look != "natural" or graphics_wanted:
         # Cut first (at higher quality), then grade and lay B-roll, music and
         # titles on top; captions go on last.
@@ -530,6 +530,10 @@ def cmd_cut(a: argparse.Namespace) -> None:
         style_.CARD_WORDS = card_words(getattr(a, "caption_words", None))
         style_.BRANDED = _kit() is not None
         font_notes = brand.font_setup((_kit() or {}).get("fonts"))
+        from . import endmark as _endmark, nle as _nle
+
+        stems_d = _nle.stems_dir_for(out) if getattr(a, "export_stems", False) else None
+        want_mark = (not getattr(a, "draft", False)) and _endmark.wanted(getattr(a, "no_mark", False))
         finish_notes = font_notes + finish(base, out, size_of(a.aspect, getattr(a, "resolution", None)), fps, line_spans(clips), cutaways, music, a.music_lufs,
                               music_duck=getattr(a, "music_duck", 12.0), sfx_gain=getattr(a, "sfx_volume", 0.0), title=a.title, end_card=a.end_card,
                               voice_gap=getattr(a, "voice_gap", 10.0), sound_lift=_lift_arg(getattr(a, "sound_lift", None)), caption_places=False if getattr(a, "fixed_captions", False) else None,
@@ -542,15 +546,23 @@ def cmd_cut(a: argparse.Namespace) -> None:
                               titles=[] if talk_on else [(chapters[n], line_spans(clips)[n][0], min(line_spans(clips)[n][1], line_spans(clips)[n][0] + 3.4))
                                                          for n in sorted(chapters) if n in line_spans(clips)],
                               scene_marks=[t for i, t in enumerate(positions(clips))
-                                           if i and clips[i - 1].line != clips[i].line and clips[i - 1].line in breaks])
+                                           if i and clips[i - 1].line != clips[i].line and clips[i - 1].line in breaks],
+                              mark=want_mark, stems_dir=stems_d)
         genre.EXTRAS = {}
         style_.CARD_WORDS = (2, 6)
         style_.BRANDED = False
         brand.reset_fonts()
         thumb_from = base
     else:
+        from . import nle as _nle
+
+        stems_d = _nle.stems_dir_for(out) if getattr(a, "export_stems", False) else None
         thumb_from = None
         render(sources, clips, out, srt if a.captions else None, size=size_of(a.aspect, getattr(a, "resolution", None)), fps=fps, room_tone=room_tone, voice=a.voice)
+        if stems_d is not None:
+            _nle.export_stems(out, size_of(a.aspect, getattr(a, "resolution", None)), fps, total_length(clips), voice_src=out, stems_dir=stems_d)
+    if stems_d is not None:
+        print(f"   stems exported to {stems_d}/")
     try:
         from .thumb import make as make_thumb, pick_moment
 
@@ -575,6 +587,15 @@ def cmd_cut(a: argparse.Namespace) -> None:
               + (f" ({alts} unused take(s) on switched-off tracks, ready to swap in)" if alts else ""))
     except Exception as e:  # the hand-off must never cost the cut
         print(f"   (no XML timeline: {e})")
+    if getattr(a, "export_timeline", None):
+        from . import nle as _nle
+
+        tl_paths = _nle.export_timeline(
+            _nle.from_cut(out.stem, sources, clips, script, fps, size_of(a.aspect, getattr(a, "resolution", None)),
+                          choices=choices, music=music, cutaways=cutaways, stems_dir=stems_d),
+            out, a.export_timeline,
+        )
+        print("   timeline exported: " + ", ".join(p.name for p in tl_paths))
     write_sheet(out, [((a0 + a1) / 2, f"line {n + 1}") for n, (a0, a1) in sorted(line_spans(clips).items())])
 
     report = {
@@ -595,7 +616,8 @@ def cmd_cut(a: argparse.Namespace) -> None:
         review += "\n## Finishing\n\n" + "".join(f"- {n}\n" for n in finish_notes)
     review += self_review(out, script, kit=_kit())
     out.with_suffix(".notes.md").write_text(review, encoding="utf-8")
-    end_mark(a, out)
+    if thumb_from is None:
+        end_mark(a, out)
     print()
     for c in choices:
         pick = f"take {c.take.index} ({sources[c.take.source].name})" if c.take else "MISSING"
@@ -787,15 +809,31 @@ def cmd_blend(a: argparse.Namespace) -> None:
     out = Path(a.out)
     if out.suffix.lower() not in (".mp4", ".mov", ".webm"):
         out = out.with_name(out.name + ".mp4")
-    shots, settings, plan_path = plan(Path(a.recipe), a.clips, Path(a.music), out, seed=a.seed, in_order=a.in_order,
-                                      resolution=a.resolution)
+    shots, settings, plan_path = plan(
+        Path(a.recipe), a.clips, Path(a.music), out, seed=a.seed, in_order=a.in_order,
+        resolution=a.resolution, export_timeline=getattr(a, "export_timeline", None),
+        export_stems=bool(getattr(a, "export_stems", False)),
+    )
     for k, s in enumerate(shots):
         print(f"   {k + 1:>3} {s.length:5.2f}s  {Path(s.clip).name[:20]:20} {s.start:6.2f}s  {s.why}" + (f"  [{', '.join(s.fx)}]" if s.fx else ""))
     print(f"planned {len(shots)} shots, {sum(s.length for s in shots):.1f} s, {settings['aspect']}, look {settings['look']}")
     print(f"check before rendering: {out.with_suffix('.blend.jpg')} (reference above, yours below) and {out.with_suffix('.blend.md')}")
     if a.render:
-        main(["montage", "--plan", str(plan_path)])
+        cmd = ["montage", "--plan", str(plan_path)]
+        if getattr(a, "export_timeline", None):
+            cmd += ["--export-timeline", a.export_timeline]
+        if getattr(a, "export_stems", False):
+            cmd += ["--export-stems"]
+        main(cmd)
     else:
+        if getattr(a, "export_timeline", None):
+            from . import nle as _nle
+
+            tl_paths = _nle.export_timeline(
+                _nle.from_montage(out.stem, shots, Path(a.music), 30.0, size_of(settings["aspect"], settings.get("resolution"))),
+                out, a.export_timeline,
+            )
+            print("   planned timeline exported: " + ", ".join(p.name for p in tl_paths))
         print(f"when it's right, show the creator the sheet; on their yes: alvenus approve {plan_path} --by NAME, "
               f"then: alvenus montage --plan {plan_path}")
 
@@ -910,8 +948,14 @@ def cmd_montage(a: argparse.Namespace) -> None:
         return
     print(f"plan {why}")
     print(f"3/3 cutting {len(shots)} shots")
-    mt.render(shots, music, out, size_of(a.aspect, a.resolution), look=a.look, title=a.title, accent=a.accent,
-              title_style=a.title_style or sty.get("title_style", "stamp"))
+    from . import endmark as _endmark, nle as _nle
+
+    want_stems = bool(getattr(a, "export_stems", False) or settings.get("export_stems"))
+    export_tl = getattr(a, "export_timeline", None) or settings.get("export_timeline")
+    stems_d = _nle.stems_dir_for(out) if want_stems else None
+    want_mark = (not getattr(a, "draft", False)) and _endmark.wanted(getattr(a, "no_mark", False))
+    m_notes = mt.render(shots, music, out, size_of(a.aspect, a.resolution), look=a.look, title=a.title, accent=a.accent,
+                        title_style=a.title_style or sty.get("title_style", "stamp"), mark=want_mark, stems_dir=stems_d)
     if not a.draft and not any(s.fx for s in shots):  # flashing found? calm the shots there (no white flash, no zoom kick) and cut again
         try:
             from .selfcheck import review
@@ -925,17 +969,26 @@ def cmd_montage(a: argparse.Namespace) -> None:
             for k in calm:
                 shots[k].flash, shots[k].pulse = False, 0.0
             print(f"self-review: too much flashing; calmed shot(s) {', '.join(str(k + 1) for k in calm)} and cutting again")
-            mt.render(shots, music, out, size_of(a.aspect, a.resolution), look=a.look, title=a.title, accent=a.accent,
-                      title_style=a.title_style or sty.get("title_style", "stamp"))
+            m_notes = mt.render(shots, music, out, size_of(a.aspect, a.resolution), look=a.look, title=a.title, accent=a.accent,
+                                title_style=a.title_style or sty.get("title_style", "stamp"), mark=want_mark, stems_dir=stems_d)
     genre.EXTRAS = {}
     mt.BAND = 0.0
+    if stems_d is not None:
+        print(f"   stems exported to {stems_d}/")
+    if export_tl:
+        tl_paths = _nle.export_timeline(
+            _nle.from_montage(out.stem, shots, music, float(settings.get("fps", 30.0)), size_of(a.aspect, a.resolution), stems_dir=stems_d),
+            out, export_tl,
+        )
+        print("   timeline exported: " + ", ".join(p.name for p in tl_paths))
     for k, s in enumerate(shots):
         fxs = f"  [{', '.join(s.fx)}]" if s.fx else ""
         print(f"   {k + 1:>2} {Path(s.clip).name[:22]:22} {s.start:6.2f}s  {s.length:4.2f}s on screen  {s.why}{fxs}")
     pos = [sum(x.length for x in shots[:k]) for k in range(len(shots))]
     write_sheet(out, [(p + s.length / 2, f"{k + 1} {Path(s.clip).stem[:18]}") for k, (p, s) in enumerate(zip(pos, shots))])
     print(self_review(out).strip())
-    end_mark(a, out)
+    for mn in m_notes:
+        print("   " + mn)
     print(f"wrote {out} ({sum(s.length for s in shots):.1f}s) in {time.time() - t0:.0f}s")
     print(f"to change it, edit {plan_path}, show the creator, approve it again, and run: alvenus montage --plan {plan_path}")
 
@@ -1137,7 +1190,13 @@ def cmd_make(a: argparse.Namespace) -> None:
         if small:
             print("   words, graphics and drawings are drawn in 4K; these pictures are smaller than 4K, so they are enlarged "
                   "and stay as sharp as they were shot: " + ", ".join(small[:8]) + (f" and {len(small) - 8} more" if len(small) > 8 else ""))
-    for n in story.build(sb, out, size_of(aspect, res)):
+    from . import endmark as _endmark, nle as _nle
+
+    stems_d = _nle.stems_dir_for(out) if getattr(a, "export_stems", False) else None
+    if stems_d is not None:
+        sb["_stems_dir"] = str(stems_d)
+    want_mark = (not getattr(a, "draft", False)) and _endmark.wanted(getattr(a, "no_mark", False), sb)
+    for n in story.build(sb, out, size_of(aspect, res), mark=want_mark):
         print("   " + n)
     fixed: list[str] = []
     asked = [dict(x) for x in sb["scenes"]], sb.get("end_card_seconds")
@@ -1154,7 +1213,8 @@ def cmd_make(a: argparse.Namespace) -> None:
             break
         fixed += changes
         print("self-review: fixing " + "; ".join(changes) + ". Building again.")
-        story.build(sb, out, size_of(aspect, res))
+        for n in story.build(sb, out, size_of(aspect, res), mark=want_mark):
+            print("   " + n)
     if fixed and doc is not None:  # the fixes go back on the nodes they belong to, in a copy beside the video
         fixed_doc = json.loads(json.dumps(doc))
         ids = [x["id"] for x in nd.scenes_of(fixed_doc)]
@@ -1174,6 +1234,15 @@ def cmd_make(a: argparse.Namespace) -> None:
         keep["scenes"] = [{k: v for k, v in sc.items() if not k.startswith("_")} for sc in sb["scenes"]]
         out.with_suffix(".storyboard.json").write_text(json.dumps(keep, indent=2), encoding="utf-8")
         print(f"   fixed storyboard saved as {out.with_suffix('.storyboard.json')}")
+    if stems_d is not None:
+        print(f"   stems exported to {stems_d}/")
+    if getattr(a, "export_timeline", None):
+        tl_paths = _nle.export_timeline(
+            _nle.from_make(out.stem, sb, sb["_spans"], float(sb.get("fps", 30.0)), size_of(aspect, res),
+                           scene_files=sb.get("_scene_files") or (), stems_dir=stems_d),
+            out, a.export_timeline,
+        )
+        print("   timeline exported: " + ", ".join(p.name for p in tl_paths))
     write_sheet(out, [(a0 + (a1 - a0) * 0.6, f"{i + 1} {sb['scenes'][i]['type']}") for i, (a0, a1) in sorted(sb["_spans"].items())])
     out.with_suffix(".why.md").write_text(story.explain(sb), encoding="utf-8")
     redrawn = sb.get("_redrawn")
@@ -1188,7 +1257,6 @@ def cmd_make(a: argparse.Namespace) -> None:
     from . import brand
 
     print(self_review(out, kit=brand.load(sb.get("brand"), src.parent)).strip())
-    end_mark(a, out, sb)
     print(f"wrote {out} ({duration(out):.1f}s) in {time.time() - t0:.0f}s; why it is cut this way: {out.with_suffix('.why.md')}")
 
 
@@ -1689,6 +1757,8 @@ def cmd_doctor(a: argparse.Namespace) -> None:
         enc = subprocess.run([ff, "-hide_banner", "-encoders"], capture_output=True, text=True).stdout
         fil = subprocess.run([ff, "-hide_banner", "-filters"], capture_output=True, text=True).stdout
         say("libx264" in enc, "FFmpeg can write H.264 MP4", "install a full FFmpeg build (with libx264)")
+        hw = media.detect_hw_encoder()
+        print(f"  {'OK ' if hw else '-- '} hardware H.264 encoder: {hw or 'none (using libx264)'}")
         say(" subtitles " in fil, "FFmpeg can burn captions (only needed for --captions)", "install a full FFmpeg build (with libass)")
         say(" silencedetect " in fil and " loudnorm " in fil, "FFmpeg audio tools present", "install a full FFmpeg build")
     for name in sorted(asr.MODELS):
@@ -1728,6 +1798,7 @@ def main(argv: list[str] | None = None) -> None:
 
     load_addons()  # community style packs and story recipes (data only, each one checked)
     p = argparse.ArgumentParser(prog="alvenus", description="Cut a video from a script and your takes.")
+    p.add_argument("--json", action="store_true", help="machine-readable JSON output and structured errors")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     c = sub.add_parser("cut", help="pick the best take per script line and build the cut")
@@ -1736,8 +1807,11 @@ def main(argv: list[str] | None = None) -> None:
     c.add_argument("--script", help="text file, one spoken line per row")
     c.add_argument("--takes", nargs="+", help="recording(s) or folder(s) of clips, video or audio")
     c.add_argument("--draft", action="store_true", help="quick look: a third of the size, fastest settings, plus a sheet of every scene")
+    c.add_argument("--hw", choices=("auto", "off"), default="auto", help="hardware H.264 encode: auto (default, falls back to libx264) or off")
     c.add_argument("--no-mark", action="store_true", help="leave off the small \"Made with Venus\" mark at the end (alvenus mark off: for every video)")
     c.add_argument("--out", help="output MP4 (an .edl timeline, .srt captions and .notes.md review are written beside it)")
+    c.add_argument("--export-timeline", choices=("otio", "fcpxml", "xml", "edl", "all"), help="export timeline beside --out (otio, fcpxml, xml, edl, or all)")
+    c.add_argument("--export-stems", action="store_true", help="export voice.wav, music.wav, sfx.wav and alpha overlays.mov into <out>.stems/")
     c.add_argument("--captions", action="store_true", help="burn the script lines in as captions")
     c.add_argument("--aspect", default="16:9", choices=sorted(ASPECTS), help="frame shape: 16:9 wide, 9:16 vertical, 1:1 square, 4:5 feed")
     c.add_argument("--resolution", choices=RESOLUTIONS, help="1080 (default) or 4k: true 4K, every picture, word and line drawn at 3840 x 2160 (2160 x 3840 tall), not enlarged")
@@ -1818,6 +1892,7 @@ def main(argv: list[str] | None = None) -> None:
     mo.add_argument("--clips", nargs="+", help="clip files or folders")
     mo.add_argument("--music", help="the song")
     mo.add_argument("--draft", action="store_true", help="quick look: a third of the size, fastest settings, plus a sheet of every scene")
+    mo.add_argument("--hw", choices=("auto", "off"), default="auto", help="hardware H.264 encode: auto (default, falls back to libx264) or off")
     mo.add_argument("--no-mark", action="store_true", help="leave off the small \"Made with Venus\" mark at the end (alvenus mark off: for every video)")
     mo.add_argument("--out", help="output MP4")
     mo.add_argument("--plan", help="a .montage.json from an earlier run, edited or not")
@@ -1848,6 +1923,8 @@ def main(argv: list[str] | None = None) -> None:
                     "flip behind it through growing and shrinking shapes, white outlines between poses (also: --style rapid)")
     mo.add_argument("--turn", type=int, choices=[90, -90], help="turn wide clips on their side to fill a tall frame "
                     "(90 = a quarter turn clockwise)")
+    mo.add_argument("--export-timeline", choices=("otio", "fcpxml", "xml", "edl", "all"), help="export timeline beside --out (otio, fcpxml, xml, edl, or all)")
+    mo.add_argument("--export-stems", action="store_true", help="export voice.wav, music.wav, sfx.wav and alpha overlays.mov into <out>.stems/")
     mo.add_argument("--seed", type=int, default=0, help="a different number gives a different edit of the same material")
     mo.set_defaults(func=cmd_montage)
 
@@ -1859,6 +1936,7 @@ def main(argv: list[str] | None = None) -> None:
     fxp.add_argument("--out", help="output MP4")
     fxp.add_argument("--aspect", choices=sorted(ASPECTS), help="reframe to this shape (default: the input's own)")
     fxp.add_argument("--seconds", type=float, default=2.0, help="how long a picture lasts (default 2)")
+    fxp.add_argument("--hw", choices=("auto", "off"), default="auto", help="hardware H.264 encode: auto or off")
     fxp.add_argument("--seed", type=int, default=0)
     fxp.add_argument("--list", action="store_true", help="list the effects and what they do")
     fxp.set_defaults(func=cmd_fx)
@@ -1868,6 +1946,7 @@ def main(argv: list[str] | None = None) -> None:
     st.add_argument("--out", help="folder for the stills (default: NAME.stills beside the storyboard)")
     st.add_argument("--style", help="a style pack, as for make")
     st.add_argument("--draft", action="store_true", help="smaller and quicker stills")
+    st.add_argument("--hw", choices=("auto", "off"), default="auto", help="hardware H.264 encode: auto or off")
     st.add_argument("--no-motion", action="store_true", help="stills only, without the short moving preview of each scene")
     st.add_argument("--changed", action="store_true", help="only the scenes new or changed since the last approval")
     st.set_defaults(func=cmd_stills)
@@ -1892,6 +1971,7 @@ def main(argv: list[str] | None = None) -> None:
     tm.add_argument("--size", default="1920x1080", help="frame size in pixels (default 1920x1080)")
     tm.add_argument("--aspect", choices=sorted(ASPECTS), help="frame shape instead of --size")
     tm.add_argument("--fps", type=float, default=30)
+    tm.add_argument("--hw", choices=("auto", "off"), default="auto", help="hardware H.264 encode: auto or off")
     tm.add_argument("--hide", action="append", metavar="TEXT=SHOWN", help="private text to swap before drawing, e.g. "
                     "--hide \"me@mail.com=you@mail.com\" or --hide SECRET (shown as ***); repeatable")
     tm.add_argument("--keep-home", action="store_true", help="show the home folder and account name as recorded "
@@ -1908,6 +1988,7 @@ def main(argv: list[str] | None = None) -> None:
     mk = sub.add_parser("make", help="build a video from a storyboard (scenes of clips, images, titles, numbers, charts, maps...)")
     mk.add_argument("storyboard", nargs="?", help="storyboard JSON or node file (see: alvenus make --example sb.json; alvenus nodes init)")
     mk.add_argument("--draft", action="store_true", help="quick look: a third of the size, fastest settings, plus a sheet of every scene")
+    mk.add_argument("--hw", choices=("auto", "off"), default="auto", help="hardware H.264 encode: auto (default, falls back to libx264) or off")
     mk.add_argument("--no-mark", action="store_true", help="leave off the small \"Made with Venus\" mark at the end (alvenus mark off: for every video)")
     mk.add_argument("--out", help="output MP4")
     mk.add_argument("--aspect", choices=sorted(ASPECTS), help="overrides the storyboard's aspect")
@@ -1918,6 +1999,8 @@ def main(argv: list[str] | None = None) -> None:
     mk.add_argument("--versions", action="store_true", help="three quick versions side by side (your style, the opposite energy, "
                     "tighter pace), each with the reason it exists")
     mk.add_argument("--no-fix", action="store_true", help="only report what the self-review finds; don't change and rebuild")
+    mk.add_argument("--export-timeline", choices=("otio", "fcpxml", "xml", "edl", "all"), help="export timeline beside --out (otio, fcpxml, xml, edl, or all)")
+    mk.add_argument("--export-stems", action="store_true", help="export voice.wav, music.wav, sfx.wav and alpha overlays.mov into <out>.stems/")
     mk.add_argument("--example", metavar="FILE", help="write an example storyboard with every scene type, then stop")
     from .templates import TEMPLATES
 
@@ -2080,6 +2163,9 @@ def main(argv: list[str] | None = None) -> None:
     bl.add_argument("--out", help="output MP4 (the plan, sheet and report are written beside it)")
     bl.add_argument("--in-order", action="store_true", help="use your clips in the order given")
     bl.add_argument("--resolution", choices=RESOLUTIONS, help="1080 (default) or 4k, kept in the plan for the render: true 4K, drawn at that size, not enlarged")
+    bl.add_argument("--hw", choices=("auto", "off"), default="auto", help="hardware H.264 encode: auto or off")
+    bl.add_argument("--export-timeline", choices=("otio", "fcpxml", "xml", "edl", "all"), help="export timeline beside --out (otio, fcpxml, xml, edl, or all)")
+    bl.add_argument("--export-stems", action="store_true", help="export voice.wav, music.wav, sfx.wav and alpha overlays.mov into <out>.stems/")
     bl.add_argument("--render", action="store_true", help="render straight after planning (only once the plan has been approved)")
     bl.add_argument("--seed", type=int, default=0)
     bl.set_defaults(func=cmd_blend)
@@ -2359,26 +2445,169 @@ def main(argv: list[str] | None = None) -> None:
     d = sub.add_parser("doctor", help="check that FFmpeg, Python packages and models are ready")
     d.set_defaults(func=cmd_doctor)
 
+    sc_p = sub.add_parser("schema", help="inspect or strictly validate JSON schemas (storyboard, brief, brand, plan, montage, recipe)")
+    sc_p.add_argument("target", nargs="?", help="schema kind to inspect (storyboard, brief, brand, plan, montage, recipe)")
+    sc_p.add_argument("--validate", metavar="FILE", help="strictly validate a JSON file (flags unknown keys with fuzzy suggestions)")
+    sc_p.add_argument("--kind", help="schema kind for --validate (default: auto-detect)")
+    sc_p.add_argument("--json", action="store_true", help="output schema or validation result as JSON")
+
+    def run_schema(a):
+        from . import schema as _schema
+
+        as_json = bool(getattr(a, "json", False))
+        if getattr(a, "validate", None):
+            res = _schema.validate_file(Path(a.validate), kind=getattr(a, "kind", None))
+            if as_json:
+                print(json.dumps(res, indent=2))
+            else:
+                if res["ok"]:
+                    print(f"OK ({res['kind']}): {a.validate}")
+                else:
+                    print(f"invalid {res['kind']} ({a.validate}):")
+                    for err in res["errors"]:
+                        sug = f" ({err['suggestion']})" if err.get("suggestion") else ""
+                        print(f"  - {err['path']}: {err['message']}{sug}")
+            if not res["ok"]:
+                raise SystemExit(2)
+            return
+        try:
+            if getattr(a, "target", None):
+                out_obj = _schema.describe(a.target)
+                txt = _schema.format_text(a.target)
+            else:
+                out_obj = _schema.describe()
+                txt = _schema.format_text()
+        except ValueError as e:
+            raise SystemExit(str(e))
+        print(json.dumps(out_obj, indent=2) if as_json else txt)
+
+    sc_p.set_defaults(func=run_schema)
+
+    gd_p = sub.add_parser("guide", help="read offline guides by topic (e.g. alvenus guide how-to)")
+    gd_p.add_argument("topic", nargs="?", help="guide topic (omit to list all topics)")
+    gd_p.add_argument("--json", action="store_true", help="output guide as JSON")
+
+    def run_guide(a):
+        from . import guide as _guide
+
+        as_json = bool(getattr(a, "json", False))
+        if not getattr(a, "topic", None):
+            if as_json:
+                print(json.dumps({"ok": True, "topics": _guide.list_topics()}, indent=2))
+            else:
+                print(_guide.format_index())
+            return
+        try:
+            doc = _guide.get_topic(a.topic)
+        except KeyError as e:
+            raise SystemExit(str(e.args[0] if e.args else e))
+        if as_json:
+            print(json.dumps({"ok": True, **doc}, indent=2))
+        else:
+            print(doc["content"])
+
+    gd_p.set_defaults(func=run_guide)
+
+    for _sp in sub.choices.values():
+        if "--json" not in _sp._option_string_actions:
+            _sp.add_argument("--json", action="store_true", help="machine-readable JSON output and structured errors")
+
     preview = {"studio", "ideas"}  # Studio is in preview: it works, but isn't offered to creators yet
     sub._choices_actions[:] = [x for x in sub._choices_actions if x.dest not in preview]
     sub.metavar = "{" + ",".join(k for k in sub.choices if k not in preview) + "}"
     if not args:
         print(START)
         return
-    a = p.parse_args(args)
-    if a.cmd == "cut" and getattr(a, "formats", None):
-        # One cut in several shapes. What was heard is remembered, so each
-        # extra shape costs only the trimming and rendering.
-        shapes = [x.strip() for x in a.formats.split(",") if x.strip()]
-        bad = [x for x in shapes if x not in ASPECTS]
-        if bad or not a.out:
-            raise SystemExit(f"--formats: choose from {', '.join(sorted(ASPECTS))}" if bad else "--formats needs --out")
-        base_out = Path(a.out)
-        for shape in shapes:
-            one = argparse.Namespace(**vars(a))
-            one.aspect, one.formats = shape, None
-            one.out = str(base_out.with_name(f"{base_out.stem}-{shape.replace(':', 'x')}{base_out.suffix}"))
-            print(f"=== {shape} ===")
-            cmd_cut(one)
+
+    want_json = "--json" in args
+    if not want_json:
+        a = p.parse_args(args)
+        media.set_hw(getattr(a, "hw", "auto") or "auto")
+        if a.cmd == "cut" and getattr(a, "formats", None):
+            # One cut in several shapes. What was heard is remembered, so each
+            # extra shape costs only the trimming and rendering.
+            shapes = [x.strip() for x in a.formats.split(",") if x.strip()]
+            bad = [x for x in shapes if x not in ASPECTS]
+            if bad or not a.out:
+                raise SystemExit(f"--formats: choose from {', '.join(sorted(ASPECTS))}" if bad else "--formats needs --out")
+            base_out = Path(a.out)
+            for shape in shapes:
+                one = argparse.Namespace(**vars(a))
+                one.aspect, one.formats = shape, None
+                one.out = str(base_out.with_name(f"{base_out.stem}-{shape.replace(':', 'x')}{base_out.suffix}"))
+                print(f"=== {shape} ===")
+                cmd_cut(one)
+            return
+        a.func(a)
         return
-    a.func(a)
+
+    import contextlib
+    import io
+
+    cmd_hint = next((tok for tok in args if not tok.startswith("-")), "")
+    buf_out = io.StringIO()
+    buf_err = io.StringIO()
+
+    def _is_json_text(s: str) -> bool:
+        t = s.strip()
+        if not t or t[0] not in ("{", "["):
+            return False
+        try:
+            json.loads(t)
+            return True
+        except ValueError:
+            return False
+
+    try:
+        with contextlib.redirect_stdout(buf_out), contextlib.redirect_stderr(buf_err):
+            a = p.parse_args(args)
+            setattr(a, "json", True)
+            cmd_hint = getattr(a, "cmd", cmd_hint)
+            media.set_hw(getattr(a, "hw", "auto") or "auto")
+            if a.cmd == "cut" and getattr(a, "formats", None):
+                shapes = [x.strip() for x in a.formats.split(",") if x.strip()]
+                bad = [x for x in shapes if x not in ASPECTS]
+                if bad or not a.out:
+                    raise SystemExit(f"--formats: choose from {', '.join(sorted(ASPECTS))}" if bad else "--formats needs --out")
+                base_out = Path(a.out)
+                for shape in shapes:
+                    one = argparse.Namespace(**vars(a))
+                    one.aspect, one.formats = shape, None
+                    one.out = str(base_out.with_name(f"{base_out.stem}-{shape.replace(':', 'x')}{base_out.suffix}"))
+                    cmd_cut(one)
+            else:
+                a.func(a)
+    except SystemExit as exc:
+        captured = buf_out.getvalue()
+        if exc.code in (None, 0):
+            if _is_json_text(captured):
+                sys.stdout.write(captured if captured.endswith("\n") else captured + "\n")
+            elif captured.strip():
+                print(json.dumps({"ok": True, "command": cmd_hint, "output": captured.strip()}, indent=2))
+            return
+        if _is_json_text(captured):
+            sys.stdout.write(captured if captured.endswith("\n") else captured + "\n")
+            raise SystemExit(exc.code if isinstance(exc.code, int) else 1)
+        err_msg = (
+            str(exc.code)
+            if not isinstance(exc.code, int)
+            else (buf_err.getvalue().strip() or f"command exited with status {exc.code}")
+        )
+        code_val = exc.code if isinstance(exc.code, int) and exc.code != 0 else 1
+        print(json.dumps({
+            "ok": False,
+            "error": {"code": "cli_error", "message": err_msg, "exit_code": int(code_val), "command": cmd_hint},
+        }, indent=2))
+        raise SystemExit(int(code_val))
+    except Exception as exc:
+        print(json.dumps({
+            "ok": False,
+            "error": {"code": type(exc).__name__, "message": str(exc), "exit_code": 1, "command": cmd_hint},
+        }, indent=2))
+        raise SystemExit(1)
+
+    captured = buf_out.getvalue()
+    if _is_json_text(captured):
+        sys.stdout.write(captured if captured.endswith("\n") else captured + "\n")
+    else:
+        print(json.dumps({"ok": True, "command": cmd_hint, "output": captured.strip()}, indent=2))

@@ -18,7 +18,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
-from .media import run
+from .media import intermediate_encode, run
 
 FRAMES = ("cloud", "ink")
 
@@ -136,18 +136,47 @@ def scene_video(sc: dict, d: float, w: int, h: int, fps: float, out: Path, k: in
         side = -1 if k % 2 == 0 else 1  # the print sits off centre, away from the year
         px = (w - pr.width) // 2 + (0 if vertical else round(side * w * 0.08))
         py = (h - pr.height) // 2 - (round(h * 0.04) if vertical else 0)
+        from .easing import ffmpeg_ease
+
         n = max(1, round(d * fps))
         grow = float(sc.get("push", 0.06))
-        g = (f"[0:v]fps={fps:g},crop={w}:{h}:x='(iw-ow)/2+{side}*(iw-ow)/2*0.8*(2*min(t/{d:.3f},1)-1)':y='(ih-oh)/2',setsar=1[bg];"
-             f"[1:v]fps={fps:g},format=rgba,scale='trunc(iw*(1+{grow:.3f}*min(n/{n},1))/2)*2':'trunc(ih*(1+{grow:.3f}*min(n/{n},1))/2)*2':eval=frame[pr];"
-             f"[bg][pr]overlay=x='{px}-(w-{pr.width})/2-{side}*{round(w * 0.012)}*min(t/{d:.3f},1)':y='{py}-(h-{pr.height})/2':eval=frame,format=yuv420p[v]")
+        ez = sc.get("easing") or sc.get("_easing") or "ease_in_out"
+        q_t = ffmpeg_ease(ez, f"min(t/{d:.3f},1)")
+        q_n = ffmpeg_ease(ez, f"min(n/{n},1)")
+        g = (f"[0:v]fps={fps:g},crop={w}:{h}:x='(iw-ow)/2+{side}*(iw-ow)/2*0.8*(2*{q_t}-1)':y='(ih-oh)/2',setsar=1[bg];"
+             f"[1:v]fps={fps:g},format=rgba,scale='trunc(iw*(1+{grow:.3f}*{q_n})/2)*2':'trunc(ih*(1+{grow:.3f}*{q_n})/2)*2':eval=frame[pr];"
+             f"[bg][pr]overlay=x='{px}-(w-{pr.width})/2-{side}*{round(w * 0.012)}*{q_t}':y='{py}-(h-{pr.height})/2':eval=frame,format=yuv420p[v]")
         run(["ffmpeg", "-nostdin", "-y", "-v", "error", "-loop", "1", "-t", f"{d + 0.2:.3f}", "-i", str(work / "desk.png"),
              "-loop", "1", "-t", f"{d + 0.2:.3f}", "-i", str(work / "print.png"), "-filter_complex", g, "-map", "[v]",
-             "-t", f"{d:.3f}", "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "14", "-pix_fmt", "yuv420p", "-r", f"{fps:g}", str(out)])
+             "-t", f"{d:.3f}", "-an", *intermediate_encode(w, h, 14), "-r", f"{fps:g}", str(out)])
     finally:
         for f in work.glob("*"):
             f.unlink()
         work.rmdir()
+
+
+class FrameModifier:
+    """Single-pass frame-by-frame cloud or ink frame overlay."""
+
+    def __init__(self, kind: str, d: float, w: int, h: int, fps: float, k: int):
+        ov = frame_overlay(kind, w, h, k)
+        self.ov_arr = np.asarray(ov, np.float32)
+        self.ow, self.oh = ov.size
+        self.w, self.h, self.d = w, h, max(1e-6, float(d))
+        self.dx = 1 if k % 2 == 0 else -1
+        self.ox_base = (self.ow - w) // 2
+        self.oy = (self.oh - h) // 2
+
+    def step(self, frame: np.ndarray, t: float) -> np.ndarray:
+        q = min(max(0.0, t) / self.d, 1.0)
+        shift = self.dx * self.ox_base * 0.9 * (2.0 * q - 1.0)
+        sx = max(0, min(self.ow - self.w, round(self.ox_base - shift)))
+        crop = self.ov_arr[self.oy:self.oy + self.h, sx:sx + self.w]
+        al = crop[..., 3:4] / 255.0
+        return np.clip(frame.astype(np.float32) * (1.0 - al) + crop[..., :3] * al, 0, 255).astype(np.uint8)
+
+    def close(self) -> None:
+        pass
 
 
 def add_frame(video: Path, kind: str, d: float, w: int, h: int, fps: float, k: int) -> None:
@@ -162,8 +191,8 @@ def add_frame(video: Path, kind: str, d: float, w: int, h: int, fps: float, k: i
         dx = 1 if k % 2 == 0 else -1
         run(["ffmpeg", "-nostdin", "-y", "-v", "error", "-i", str(raw), "-loop", "1", "-t", f"{d + 0.2:.3f}", "-i", str(png),
              "-filter_complex", f"[1:v]fps={fps:g},format=rgba[o];[0:v][o]overlay=x='-{(ow - w) // 2}+{dx}*{(ow - w) // 2}*0.9*(2*min(t/{d:.3f},1)-1)'"
-             f":y='-{(oh - h) // 2}':eval=frame,format=yuv420p[v]", "-map", "[v]", "-t", f"{d:.3f}", "-an", "-c:v", "libx264",
-             "-preset", "veryfast", "-crf", "14", "-pix_fmt", "yuv420p", str(video)])
+             f":y='-{(oh - h) // 2}':eval=frame,format=yuv420p[v]", "-map", "[v]", "-t", f"{d:.3f}", "-an",
+             *intermediate_encode(w, h, 14), str(video)])
     finally:
         raw.unlink(missing_ok=True)
         png.unlink(missing_ok=True)

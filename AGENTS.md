@@ -814,6 +814,13 @@ media linked, the unused takes on switched-off tracks above each line, and a
 marker per line saying which take was picked and why (the `.edl` is the plain
 fallback).
 
+**Multi-track NLE export & stems (`alvenus guide nle`).** Pass
+`--export-timeline otio|fcpxml|xml|edl|all` on `cut`, `montage`, `blend` or
+`make` for OpenTimelineIO (`.otio`), Final Cut Pro XML v1.10 (`.fcpxml`),
+FCP7 XML (`.xml`) or CMX3600 EDL (`.edl`) with separate video, overlay and
+audio tracks plus markers. Pass `--export-stems` to write `voice.wav`,
+`music.wav`, `sfx.wav` and transparent alpha `overlays.mov` into `<out>.stems/`.
+
 **True 4K.** `--resolution 4k` on `cut`, `montage`, `make` and `blend` (or
 `"resolution": "4k"` in the storyboard) draws the whole video at 3840 x 2160
 (2160 x 3840 tall): every word, line, chart, drawing and texture is made at that
@@ -1170,7 +1177,20 @@ check and approval. `alvenus make --example sb.json` writes every scene type.
    `video-versions.jpg` to compare and `video-versions.md` with why each exists.
    They pick one; build it in full from its saved `.storyboard.json`.
 
+### New scene graphics, motion physics, speed, schemas and guides
+
+- **2x SSAA charts, Bento KPIs and Code scenes (`alvenus guide graphics`).**
+  - `chart` scenes draw at 2x supersampled resolution (`"chart_type"`: `bar`, `horizontal`, `grouped`, `stacked`, `donut`, `pie`, `area`) and accept either legacy `"bars"` or `"series"` + `"labels"`.
+  - `bento` scenes draw animated KPI grids (`"cards": [{"label", "value", "delta"?, "note"?, "span"?, "highlight"?, "sparkline"?}]`, `"columns"?`).
+  - `code` scenes render syntax-highlighted code (`"code"`, `"language"`, `"mode"`: `reveal|type|focus|diff`, `"chrome"`: `window|terminal|minimal|none`, `"theme"`: `dark|light|midnight|paper`, `"focus"`, `"steps"`).
+  - `alvenus stills` renders previews at 1x and never writes to the final 2x scene cache.
+- **Motion physics and `swish` (`alvenus guide motion`).** Set `"easing"` (storyboard or scene) to a spring preset (`spring`, `snappy`, `bouncy`, `gentle`, `heavy`), named easing (`linear`, `ease`, `ease_in`, `ease_out`, `ease_in_out`, ...), or `"cubic-bezier(x1,y1,x2,y2)"`. `"transition": "swish"` gives a snappy whip wipe with midpoint directional blur; `"shutter_angle"` (0..360) and `"motion_samples"` (1..16) add temporal shutter blur.
+- **Speed and hardware H.264 (`alvenus guide speed`).** Scenes share a 2 GiB LRU cache (`VENUS_CACHE_MB=2048`, `0` disables); pass `--hw auto|off` (`videotoolbox`, `nvenc`, `qsv`, `vaapi`, automatic `libx264` fallback). End marks composite inline and modifiers run in one pass.
+- **Strict schemas, `--json` and offline guides (`alvenus guide schemas`).** Check any JSON before building with `alvenus schema --validate FILE --json` (flags unknown keys with fuzzy suggestions); pass `--json` to commands for structured `{"ok": false, "error": ...}` errors. Read offline guides anytime via `alvenus guide` and `alvenus guide TOPIC`.
+
 ### How-to videos (`"kind": "how-to"`)
+
+For step recipes, walkthrough patterns and examples, run `alvenus guide how-to`.
 
 A how-to teaches one task. Show the result first, then what the viewer needs,
 then each step, and end on it working.

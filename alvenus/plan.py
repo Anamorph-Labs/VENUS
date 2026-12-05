@@ -16,6 +16,7 @@ _SIMPLE = {
     "beat": "beat", "scene_beat": "scene_beat", "music": "music", "music_lufs": "music_lufs",
     "title": "title", "end_card": "end_card", "look": "look", "caption_style": "caption_style", "accent": "accent",
     "transition": "transition", "title_style": "title_style", "transition_seconds": "transition_seconds", "preset": "preset", "reframe": "reframe", "broll_dir": "broll_dir", "voice": "voice", "progress": "progress", "talk": "talk", "talk_set": "talk_set", "letterbox": "letterbox", "datestamp": "datestamp", "lower_third_style": "lower_third_style", "noise_db": "noise_db", "min_silence": "min_silence",
+    "export_timeline": "export_timeline", "export_stems": "export_stems",
 }
 
 HELP = (

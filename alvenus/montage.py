@@ -305,11 +305,14 @@ def _shot_filter(sh: Shot, src_size, w: int, h: int, fps: float, look: str, refr
 
 def render(shots: list[Shot], music: Path, out: Path, size: str, fps: float = 30.0, look: str = "natural",
            title: str | None = None, accent: str = "#FFD23F", reframe_wide: bool = True,
-           title_style: str = "stamp") -> None:
+           title_style: str = "stamp", mark: bool = False, stems_dir: Path | None = None) -> list[str]:
+    from . import media
+
     w, h = (int(x) for x in size.split("x"))
     total = sum(s.length for s in shots)
     tmp = Path(tempfile.mkdtemp(prefix="alvenus-m-", dir=out.parent))
     sizes = {s.clip: video_size(s.clip) or (w, h) for s in shots}
+    notes: list[str] = []
 
     def one(k: int) -> None:
         sh = shots[k]
@@ -325,7 +328,7 @@ def render(shots: list[Shot], music: Path, out: Path, size: str, fps: float = 30
         dest = tmp / f"s{k:04d}.mp4"
         run(["ffmpeg", "-nostdin", "-y", "-v", "error", *src, "-an",
              "-vf", _shot_filter(sh, sizes[sh.clip], w, h, fps, look, track),
-             "-c:v", "libx264", "-preset", "veryfast", "-crf", "14", "-pix_fmt", "yuv420p", str(dest)])
+             *media.intermediate_encode(w, h, 14), str(dest)])
         if sh.fx:  # creative effects work on the finished frames of the shot
             from .fxrender import apply_file
 
@@ -343,7 +346,7 @@ def render(shots: list[Shot], music: Path, out: Path, size: str, fps: float = 30
                 apply_file(raw, dest, sh.fx, opts, seed=k)
 
     try:
-        with ThreadPoolExecutor(max(1, min(3, (os.cpu_count() or 2) - 1))) as pool:
+        with ThreadPoolExecutor(media.scene_workers(len(shots), w, h)) as pool:
             list(pool.map(one, range(len(shots))))
         for k in range(1, len(shots)):  # how each shot comes in over the last frame of the one before
             if shots[k].into and shots[k].into != "cut":
@@ -356,21 +359,48 @@ def render(shots: list[Shot], music: Path, out: Path, size: str, fps: float = 30
         vf = "null"
         from . import genre
 
+        ass_file: Path | None = None
         if title or genre.EXTRAS:
             from .style import ass_filter, write_ass
 
             ass = out.with_suffix(".montage.ass")
             write_ass(ass, w, h, accent, title=title, cut_len=total, title_style=title_style)
+            ass_file = ass
             vf = ass_filter(ass)
         fade = min(2.0, total / 4)
-        run(["ffmpeg", "-nostdin", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(lst), "-i", str(music),
-             "-filter_complex", f"[0:v]{vf},fade=t=out:st={total - 0.4:.3f}:d=0.4[v];"
+        inputs = ["-f", "concat", "-safe", "0", "-i", str(lst), "-i", str(music)]
+        v_chain = f"[0:v]{vf},fade=t=out:st={total - 0.4:.3f}:d=0.4[vf]"
+        v_parts = [v_chain]
+        if mark and shots and total > 0.1:
+            from . import endmark
+
+            last_shot = tmp / f"s{len(shots) - 1:04d}.mp4"
+            sample_at = max(0.0, shots[-1].length / 2)
+            logo, mparts, mnote = endmark.inline_filter("vf", 2, last_shot, total, w, h, sample_at=sample_at, out_label="v")
+            inputs += ["-loop", "1", "-framerate", f"{fps:g}", "-t", f"{total + 0.2:.3f}", "-i", str(logo)]
+            v_parts += mparts
+            notes.append(mnote)
+        else:
+            v_parts = [f"[0:v]{vf},fade=t=out:st={total - 0.4:.3f}:d=0.4[v]"]
+        run(["ffmpeg", "-nostdin", "-y", "-v", "error", *inputs,
+             "-filter_complex", ";".join(v_parts) + ";"
              f"[1:a]atrim=0:{total:.3f},asetpts=PTS-STARTPTS,afade=t=out:st={total - fade:.3f}:d={fade:.3f}[a]",
              "-map", "[v]", "-map", "[a]", "-t", f"{total:.3f}", *deliver(w, h, 19), "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(out)])
+        if stems_dir is not None:
+            from .nle import export_stems
+
+            mus_wav = tmp / "music.wav"
+            run([
+                "ffmpeg", "-nostdin", "-y", "-v", "error", "-i", str(music), "-vn",
+                "-af", f"aformat=sample_rates=48000:channel_layouts=stereo,atrim=0:{total:.3f},asetpts=PTS-STARTPTS,afade=t=out:st={max(0.0, total - fade):.3f}:d={fade:.3f}",
+                "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2", str(mus_wav),
+            ])
+            export_stems(out, size, fps, total, voice_src=None, music_wav=mus_wav, sfx_wav=None, ass_path=ass_file, stems_dir=stems_dir)
     finally:
         for f in tmp.glob("*"):
             f.unlink()
         tmp.rmdir()
+    return notes
 
 
 def save_plan(path: Path, shots: list[Shot], settings: dict) -> None:

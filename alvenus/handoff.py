@@ -38,41 +38,62 @@ class _Sources:
     """Each file is described in full once, then referred to by id."""
 
     def __init__(self, paths: list[Path], rate: str):
-        from .media import duration, video_size
+        from .media import probe_streams
 
         self.paths, self.rate, self.seen = paths, rate, set()
-        self.info = []
-        for p in paths:
-            try:
-                d, size = duration(p), video_size(p)
-            except Exception:
-                d, size = 0.0, None
-            self.info.append((d, size))
+        self.info = [probe_streams(p) for p in paths]
 
     def ref(self, k: int, fps: float) -> str:
         fid = f"file-{k + 1}"
         if fid in self.seen:
             return f'<file id="{fid}"/>'
         self.seen.add(fid)
-        d, size = self.info[k]
+        st = self.info[k]
+        d = float(st.get("duration") or 0.0)
+        w, h = st.get("width"), st.get("height")
         p = self.paths[k]
-        video = (f"<video><samplecharacteristics><width>{size[0]}</width><height>{size[1]}</height></samplecharacteristics></video>"
-                 if size else "")
+        video = (f"<video><samplecharacteristics><width>{w}</width><height>{h}</height></samplecharacteristics></video>"
+                 if st.get("has_video", True) and w and h else "")
+        sr = int(st.get("sample_rate") or 48000)
+        ch = int(st.get("channels") or 2)
+        audio = (f"<audio><samplecharacteristics><depth>16</depth>"
+                 f"<samplerate>{sr}</samplerate></samplecharacteristics><channelcount>{ch}</channelcount></audio>"
+                 if st.get("has_audio", True) else "")
         return (f'<file id="{fid}"><name>{escape(p.name)}</name><pathurl>{_url(p)}</pathurl>{self.rate}'
-                f"<duration>{round(d * fps)}</duration><media>{video}<audio><samplecharacteristics><depth>16</depth>"
-                f"<samplerate>48000</samplerate></samplecharacteristics><channelcount>2</channelcount></audio></media></file>")
+                f"<duration>{round(d * fps)}</duration><media>{video}{audio}</media></file>")
 
 
 def _item(cid: str, name: str, src: str, rate: str, start: int, end: int, cin: int, cout: int, on: bool, link: str = "",
-          dur: int = 0) -> str:
+          dur: int = 0, extra: str = "") -> str:
     return (f'<clipitem id="{cid}"><name>{escape(name)}</name><enabled>{"TRUE" if on else "FALSE"}</enabled>'
             f"<duration>{max(dur, cout)}</duration>{rate}"
-            f"<start>{start}</start><end>{end}</end><in>{cin}</in><out>{cout}</out>{src}{link}</clipitem>")
+            f"<start>{start}</start><end>{end}</end><in>{cin}</in><out>{cout}</out>{src}{link}{extra}</clipitem>")
 
 
 def _link(vid: str, aid: str, k: int) -> str:
     return (f"<link><linkclipref>{vid}</linkclipref><mediatype>video</mediatype><trackindex>1</trackindex><clipindex>{k}</clipindex></link>"
             f"<link><linkclipref>{aid}</linkclipref><mediatype>audio</mediatype><trackindex>1</trackindex><clipindex>{k}</clipindex></link>")
+
+
+def _transition_item(name: str, rate: str, start: int, end: int) -> str:
+    label = {
+        "crossfade": "Cross Dissolve",
+        "dip": "Dip to Color Dissolve",
+        "flash": "Dip to Color Dissolve",
+        "slide": "Slide",
+        "swish": "Push",
+        "whip": "Push",
+    }.get(name, "Cross Dissolve")
+    return (f"<transitionitem>{rate}<start>{start}</start><end>{end}</end><alignment>center</alignment>"
+            f"<effect><name>{escape(label)}</name><effectid>{escape(label)}</effectid>"
+            f"<effecttype>transition</effecttype><mediatype>video</mediatype></effect></transitionitem>")
+
+
+_FREEZE_FILTER = (
+    "<filter><effect><name>Speed</name><effectid>timeremap</effectid>"
+    "<effecttype>motion</effecttype><mediatype>video</mediatype>"
+    "<parameter><parameterid>speed</parameterid><value>0</value></parameter></effect></filter>"
+)
 
 
 def write_xml(path: Path, title: str, sources: list[Path], clips: list[Clip], script: list[str], fps: float,
@@ -87,14 +108,33 @@ def write_xml(path: Path, title: str, sources: list[Path], clips: list[Clip], sc
 
     v1, a1, markers = [], [], []
     rec, first_at = 0, {}
+    prev_len = 0
     for n, c in enumerate(clips, 1):
-        length = f(c.end) - f(c.start)
+        length = max(1, f(c.end) - f(c.start))
+        if n > 1 and c.transition and c.transition != "cut" and c.tdur > 0:
+            ov = min(prev_len // 2, length // 2, max(1, f(c.tdur)))
+            if ov > 0:
+                rec = max(0, rec - ov)
+                v1.append(_transition_item(c.transition, rate, rec, rec + ov))
         vid, aid = f"v1-{n}", f"a1-{n}"
         first_at.setdefault(c.line, rec)
+        st = src.info[c.source]
+        has_aud = bool(st.get("has_audio", True))
+        sdur = f(float(st.get("duration") or 0.0))
         name = f"line {c.line + 1}: {sources[c.source].name}"
-        v1.append(_item(vid, name, src.ref(c.source, fps), rate, rec, rec + length, f(c.start), f(c.end), True, _link(vid, aid, n), f(src.info[c.source][0])))
-        a1.append(_item(aid, name, src.ref(c.source, fps), rate, rec, rec + length, f(c.start), f(c.end), True, _link(vid, aid, n), f(src.info[c.source][0])))
-        rec += length + f(c.hold)
+        a_idx = len(a1) + 1
+        lnk = _link(vid, aid, a_idx) if has_aud else ""
+        v1.append(_item(vid, name, src.ref(c.source, fps), rate, rec, rec + length, f(c.start), f(c.end), True, lnk, sdur))
+        if has_aud:
+            a1.append(_item(aid, name, src.ref(c.source, fps), rate, rec, rec + length, f(c.start), f(c.end), True, lnk, sdur))
+        hold_f = f(c.hold)
+        if hold_f > 0:
+            cin_h = max(0, f(c.end) - 1)
+            cout_h = max(cin_h + 1, f(c.end))
+            v1.append(_item(f"{vid}-hold", f"{name} (hold)", src.ref(c.source, fps), rate,
+                            rec + length, rec + length + hold_f, cin_h, cout_h, True, "", sdur, _FREEZE_FILTER))
+        rec += length + hold_f
+        prev_len = length + hold_f
     total = rec
 
     # Takes not used, on switched-off tracks above, starting where their line starts.
@@ -111,9 +151,10 @@ def write_xml(path: Path, title: str, sources: list[Path], clips: list[Clip], sc
                 row = []
                 alt_tracks.append(row)
             count += 1
+            sdur = f(float(src.info[t.source].get("duration") or 0.0))
             name = f"line {ch.line + 1}, other take {t.index}: {sources[t.source].name}"
             row.append((at, at + length, f"alt-{count}", _item("{id}", name, src.ref(t.source, fps), rate, at, at + length,
-                                                                f(t.start), f(t.end), False, "", f(src.info[t.source][0]))))
+                                                                f(t.start), f(t.end), False, "", sdur)))
         why = ch.reason[0].upper() + ch.reason[1:] if ch.reason else ""
         alts = ", ".join(f"take {t.index}" for t in others)
         markers.append(f"<marker><name>Line {ch.line + 1}: take {ch.take.index}</name><comment>{escape(why)}"
@@ -125,7 +166,11 @@ def write_xml(path: Path, title: str, sources: list[Path], clips: list[Clip], sc
 
     vtracks = [track(v1)] + [track([x.replace('"{id}"', f'"{cid}v"') for _, _, cid, x in sorted(r)], False) for r in alt_tracks]
     ref_only = lambda x: re.sub(r'<file id="(file-\d+)">.*?</file>', r'<file id="\1"/>', x)
-    atracks = [track(a1)] + [track([ref_only(x.replace('"{id}"', f'"{cid}a"')) for _, _, cid, x in sorted(r)], False) for r in alt_tracks]
+    atracks = ([track(a1)] if a1 else []) + [
+        track([ref_only(x.replace('"{id}"', f'"{cid}a"')) for _, _, cid, x in sorted(r)
+               if any(src.info[s_i].get("has_audio", True) for s_i in range(len(sources)))], False)
+        for r in alt_tracks
+    ]
     if music and Path(music).exists():
         from .media import duration
 

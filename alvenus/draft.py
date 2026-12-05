@@ -21,8 +21,35 @@ def enable(aspects: dict[str, str]) -> None:
 
 
 def fast_args(args: list[str]) -> list[str]:
-    """The same ffmpeg command with the quickest x264 settings."""
+    """The same ffmpeg command with the quickest encoder settings."""
     out = list(args)
+    enc = None
+    for i, a in enumerate(out[:-1]):
+        if a in ("-c:v", "-vcodec"):
+            enc = out[i + 1]
+            break
+    if enc in media.HW_ENCODERS:
+        if enc == "h264_nvenc":
+            for i, a in enumerate(out[:-1]):
+                if a == "-preset":
+                    out[i + 1] = "p1"
+                elif a == "-cq":
+                    out[i + 1] = "28"
+        elif enc == "h264_qsv":
+            for i, a in enumerate(out[:-1]):
+                if a == "-preset":
+                    out[i + 1] = "veryfast"
+                elif a == "-global_quality":
+                    out[i + 1] = "28"
+        elif enc == "h264_videotoolbox":
+            for i, a in enumerate(out[:-1]):
+                if a == "-q:v":
+                    out[i + 1] = "55"
+        elif enc == "h264_vaapi":
+            for i, a in enumerate(out[:-1]):
+                if a == "-qp":
+                    out[i + 1] = "28"
+        return out
     for flag, value in (("-preset", "ultrafast"), ("-crf", "26")):
         for i, a in enumerate(out[:-1]):
             if a == flag:

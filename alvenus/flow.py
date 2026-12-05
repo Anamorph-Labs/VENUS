@@ -93,11 +93,15 @@ def plan(scenes: list[dict], sb: dict, w: int, h: int, measure=_subject) -> list
     return notes
 
 
-def ffmpeg_move(d: float, fps: float, mv: list[float]) -> str:
-    """The camera for one shot: a window into the picture that zooms and slides at a steady speed."""
+def ffmpeg_move(d: float, fps: float, mv: list[float], easing: str | None = None) -> str:
+    """The camera for one shot: a window into the picture that zooms and slides smoothly."""
     z0, z1, cx0, cy0, cx1, cy1 = mv
     n = max(1, round(d * fps))
     q = f"min(on/{n},1)"
+    if easing:
+        from .easing import ffmpeg_ease
+
+        q = ffmpeg_ease(easing, q)
     z = f"({z0:.4f}+{z1 - z0:.4f}*{q})"
     cx = f"({cx0:.4f}+{cx1 - cx0:.4f}*{q})"
     cy = f"({cy0:.4f}+{cy1 - cy0:.4f}*{q})"

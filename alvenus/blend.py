@@ -391,7 +391,8 @@ def report(recipe: dict, readings: dict, sl: list[dict], shots: list, music: Pat
 # --- the whole step ---------------------------------------------------------------
 
 def plan(recipe_path: Path, clips: list[str], music: Path, out: Path, seed: int = 0, in_order: bool = False,
-         say=print, resolution: str | None = None) -> tuple[list, dict, Path]:
+         say=print, resolution: str | None = None, export_timeline: str | None = None,
+         export_stems: bool = False) -> tuple[list, dict, Path]:
     from .montage import analyse, find_clips, song_map, save_plan
     from .style import LOOKS
 
@@ -431,6 +432,10 @@ def plan(recipe_path: Path, clips: list[str], music: Path, out: Path, seed: int 
                 "resolution": resolution or recipe.get("resolution") or "1080", "look": look,
                 "look_filter": LOOKS.get(look, ""), "title": None, "accent": "#FFD23F", "title_style": "stamp",
                 "recipe": str(Path(recipe_path).resolve())}
+    if export_timeline:
+        settings["export_timeline"] = export_timeline
+    if export_stems:
+        settings["export_stems"] = True
     save_plan(plan_path, shots, settings)
     sizes = {"16:9": (1920, 1080), "9:16": (1080, 1920), "1:1": (1080, 1080), "4:5": (1080, 1350)}
     w_, h_ = sizes.get(shape, (1080, 1920))

@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from .media import deliver, has_video, is_4k, run, speech_regions, video_size
+from .media import deliver, has_video, intermediate_encode, is_4k, run, scene_workers, speech_regions, video_size
 
 
 @dataclass
@@ -20,6 +20,7 @@ class Clip:
     tdur: float = 0.0  # length of that transition; it overlaps the end of the previous clip
     reframe: list | None = None  # [(t, centre)] subject track, to crop wide footage into a taller frame
     push: tuple[float, float] | None = None  # slow push-in: zoom at the clip's first and last frame
+    easing: str | None = None  # optional easing name or cubic-bezier(...) for camera push
 
     @property
     def length(self) -> float:
@@ -29,7 +30,7 @@ class Clip:
 # Scene-break transitions, by name, as FFmpeg xfade effects.
 TRANSITIONS = {
     "cut": "", "crossfade": "fade", "dip": "fadeblack", "flash": "fadewhite",
-    "zoom": "zoomin", "whip": "smoothleft", "slide": "slideleft", "blur": "hblur",
+    "zoom": "zoomin", "whip": "smoothleft", "slide": "slideleft", "swish": "custom", "blur": "hblur",
     "circle": "circleopen", "ink": "custom", "leak": "custom", "glitch": "custom",
     "bloom": "custom", "cloud": "custom", "tear": "custom", "tiles": "custom", "trail": "custom",
 }
@@ -92,6 +93,31 @@ def join_pair(a: str, b: str, out: str, name: str, d: float, offset: float, size
         return f"[{a}]trim=end={offset:.4f},setpts=PTS-STARTPTS[h{k}];[h{k}][{b}]concat=n=2:v=1:a=0,{_steady(fps)}[{out}]"
     if t != "custom":
         return f"[{a}][{b}]xfade={xfade(name)}:duration={d:.3f}:offset={offset:.3f}[{out}]"
+    if name == "swish":
+        from .easing import ffmpeg_ease
+
+        w, h = size.split("x")
+        wi = int(w)
+        blur_px = max(8, round(wi * 0.045))
+        p_ex = f"clip({ffmpeg_ease('in_out_expo', f't/{d:.4f}')},0,1)"
+        blur_mask = f"255*pow(sin(PI*T/{d:.4f}),1.6)"
+        return ";".join([
+            f"[{a}]split[a{k}1][a{k}2]",
+            f"[{b}]split[b{k}1][b{k}2]",
+            f"[a{k}1]trim=end={offset:.4f},setpts=PTS-STARTPTS[h{k}]",
+            f"[a{k}2]trim=start={offset:.4f}:end={offset + d:.4f},setpts=PTS-STARTPTS,format=yuv420p,split[xa{k}a][xa{k}b]",
+            f"[b{k}1]trim=end={d:.4f},setpts=PTS-STARTPTS,format=yuv420p,split[yb{k}a][yb{k}b]",
+            f"[b{k}2]trim=start={d:.4f},setpts=PTS-STARTPTS[t{k}]",
+            f"[xa{k}b]avgblur=sizeX={blur_px}:sizeY=1[xab{k}]",
+            f"[yb{k}b]avgblur=sizeX={blur_px}:sizeY=1[ybb{k}]",
+            f"nullsrc=s=160x90:r={fps:g}:d={d:.4f},geq=lum='{blur_mask}':cb='{blur_mask}':cr='{blur_mask}',scale={w}:{h}:flags=bicubic,format=yuv420p,split[bm{k}1][bm{k}2]",
+            f"[xa{k}a][xab{k}][bm{k}1]maskedmerge[xam{k}]",
+            f"[yb{k}a][ybb{k}][bm{k}2]maskedmerge[ybm{k}]",
+            f"color=black:s={size}:r={fps:g}:d={d:.4f},format=yuv420p[c{k}]",
+            f"[c{k}][xam{k}]overlay=x='-round({wi}*{p_ex})':y=0:eval=frame[s1{k}]",
+            f"[s1{k}][ybm{k}]overlay=x='round({wi}*(1-{p_ex}))':y=0:eval=frame,format=yuv420p[mid{k}]",
+            f"[h{k}]setsar=1[hh{k}];[mid{k}]setsar=1[mm{k}];[t{k}]setsar=1[tt{k}];[hh{k}][mm{k}][tt{k}]concat=n=3:v=1:a=0,{_steady(fps)}[{out}]",
+        ])
     w, h = size.split("x")
     res, expr = _MASK[name]
     e = expr.format(D=f"{d:.4f}")
@@ -327,7 +353,12 @@ def _clip_filters(c: Clip, sw_sh, w: int, h: int, fps: float, video: bool) -> tu
         # and shimmer): move the four corners in, frame by frame.
         z0, z1 = c.push
         n = max(1, round(d * fps))
-        z = f"({z0:.4f}+{z1 - z0:.4f}*min(on/{n},1))"
+        prog = f"min(on/{n},1)"
+        if c.easing:
+            from .easing import ffmpeg_ease
+
+            prog = ffmpeg_ease(c.easing, prog)
+        z = f"({z0:.4f}+{z1 - z0:.4f}*{prog})"
         corners = [("W/2-W/2/", "H/2-H/2/"), ("W/2+W/2/", "H/2-H/2/"), ("W/2-W/2/", "H/2+H/2/"), ("W/2+W/2/", "H/2+H/2/")]
         pts = ":".join(f"x{i}='{a}{z}':y{i}='{b}{z}'" for i, (a, b) in enumerate(corners))
         vf += f",perspective={pts}:interpolation=cubic:eval=frame"
@@ -361,7 +392,7 @@ def _render_clip(src: Path, c: Clip, path: Path, sw_sh, w: int, h: int, fps: flo
     args = ["ffmpeg", "-nostdin", "-y", "-v", "error", "-ss", f"{c.start:.3f}", "-t", f"{c.end - c.start + 0.1:.3f}",
             "-i", str(src), "-filter_complex", graph]
     if video:
-        args += ["-map", "[v]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "12", "-pix_fmt", "yuv420p"]
+        args += ["-map", "[v]", *intermediate_encode(w, h, 12)]
     args += ["-map", "[a]", "-c:a", "pcm_s16le", str(path)]
     run(args)
 
@@ -427,7 +458,7 @@ def render(
     tmp = Path(tempfile.mkdtemp(prefix="alvenus-", dir=out.parent))
     try:
         files = [tmp / f"c{i:04d}.mkv" for i in range(len(clips))]
-        workers = max(1, min(3, (os.cpu_count() or 2) - 1))
+        workers = scene_workers(len(clips), w, h)
         with ThreadPoolExecutor(workers) as pool:
             list(pool.map(lambda i: _render_clip(sources[clips[i].source], clips[i], files[i], sizes.get(clips[i].source),
                                                  w, h, fps, video), range(len(clips))))
@@ -490,8 +521,7 @@ def _join(files, clips, sources, out, srt, size, w, h, fps, video, room_tone, cr
     args += [
         "-filter_complex", ";".join(parts),
         "-map", f"[{vlast}]", "-map", "[ao]",
-        *(deliver(w, h, crf) if is_4k(w, h) and crf > 14 else  # the finished 4K cut gets room for its detail
-          ["-c:v", "libx264", "-preset", "medium", "-crf", str(crf), "-pix_fmt", "yuv420p"]),
+        *(deliver(w, h, crf) if crf > 14 else intermediate_encode(w, h, crf)),
         "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(out),
     ]
     run(args)

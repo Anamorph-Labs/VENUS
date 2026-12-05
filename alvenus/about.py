@@ -24,7 +24,10 @@ STRENGTHS = [
     "Reads reference videos shot by shot and cuts the creator's clips the same way.",
     "Designs thumbnails from a brief the creator answered (what the video is, where it's posted, the feeling, words, picture, their design taste, references): three options in the brand, each checked at feed size, with the reason for every choice; learns a thumbnail style from the creator's references (`alvenus thumbnail --new-brief`, then `--brief`).",
     "Makes true 4K (`--resolution 4k` on cut, montage, make and blend, or `\"resolution\": \"4k\"` in a storyboard): every word, line, chart and drawing is drawn at 3840 x 2160 (2160 x 3840 tall), not a 1080p video enlarged.",
-    "Draws its own pictures (icons, small drawn scenes, charts, maps, designed pages) when there is no footage.",
+    "Draws crisp 2x SSAA graphics: charts (`bar`, `horizontal`, `grouped`, `stacked`, `donut`, `pie`, `area` from `bars` or `series`+`labels`), bento KPI cards, syntax-highlighted code scenes (`reveal`, `type`, `focus`, `diff`), icons, maps, and designed pages; `alvenus stills` previews stay 1x without polluting the scene cache.",
+    "Applies spring physics (`spring`, `snappy`, `bouncy`, `gentle`, `heavy`), `cubic-bezier(...)` curves, `swish` motion transitions, sub-pixel compositing and shutter-angle motion blur (`shutter_angle`, `motion_samples`).",
+    "Accelerates renders with a shared 2 GiB LRU scene cache (`VENUS_CACHE_MB`), `--hw auto|off` hardware H.264 encoding (with `libx264` fallback), inline end marks, single-pass modifiers and parallel scene builders.",
+    "Validates storyboards, briefs, brand kits, plans and recipes strictly (`alvenus schema --validate`), ships offline guides (`alvenus guide`), and returns structured `--json` errors.",
     "Uses the creator's brand colours and fonts first, and checks every render against them.",
     "Waits for a clear ask: lays out nothing until the references are read and the creator has agreed to what their AI understood.",
     "Shows a storyboard and stills first (for a cut or a music edit: the plan of takes or shots); makes no video until the creator says yes.",
@@ -42,7 +45,7 @@ DOES_NOT = [
     ("recognise faces or read the words on a screen", "its checks measure detail, brightness, colour and movement; look at the frames yourself"),
     ("add detail a clip or photo doesn't have: footage smaller than the video (a 1080p clip in a 4K video) is enlarged and stays as sharp as it was shot",
      "for a sharp 4K video use clips and photos of 4K or larger; Venus names the smaller ones when it builds"),
-    ("open or change a Premiere Pro or DaVinci Resolve project", "it writes a timeline (.xml, .edl) those apps can import"),
+    ("open or change a Premiere Pro or DaVinci Resolve project", "it writes timelines (.otio, .fcpxml, .xml, .edl) and audio/overlay stems those apps can import"),
 ]
 
 RULES = [
