@@ -21,7 +21,7 @@ foreach ($c in @("py -3", "python3", "python")) {
     if ($LASTEXITCODE -eq 0) { $Py = $parts; break }
   } catch {}
 }
-if (-not $Py) { Write-Host "Venus needs Python 3.10 or newer: https://www.python.org/downloads/ (then run this again)"; exit 1 }
+if (-not $Py) { Write-Host 'Venus needs Python 3.10 or newer. Get Python from python.org (https://www.python.org/downloads/), tick "Add python.exe to PATH", then double-click "Install Venus" again.'; exit 1 }
 & $Py[0] $Py[1..($Py.Length - 1)] --version
 
 Write-Host "`n== FFmpeg"
@@ -29,8 +29,8 @@ if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
   if (Get-Command winget -ErrorAction SilentlyContinue) {
     Write-Host "FFmpeg is missing; installing it with winget"
     winget install --id Gyan.FFmpeg -e --accept-source-agreements --accept-package-agreements
-    Write-Host "Close this window and open a new one so FFmpeg is found, then run this again."; exit 0
-  } else { Write-Host "Please install FFmpeg (https://ffmpeg.org/download.html), then run this again."; exit 1 }
+    Write-Host 'Close this window and double-click "Install Venus" again.'; exit 0
+  } else { Write-Host 'Please install FFmpeg (https://ffmpeg.org/download.html), then double-click "Install Venus" again.'; exit 1 }
 }
 ffmpeg -version | Select-Object -First 1
 
