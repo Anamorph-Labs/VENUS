@@ -134,6 +134,10 @@ class Shot:
     fx: list = field(default_factory=list)  # creative effects, in order (see fx.py), e.g. ["solid", "speedlines"]
     fxo: dict = field(default_factory=dict)  # their settings, e.g. {"copies": 3, "size": 0.22}
     into: str = ""  # how it comes in over the shot before: outline, outline-edge, shards, diamond, boxes, steps (see rapid.py)
+    into_steps: int = 0  # outline step count override (0 = default 3)
+    into_hold: int = 0  # frames held per outline step override (0 = default 2)
+    into_frames: int = 0  # total transition frames override for shards/diamond/boxes/steps (0 = default)
+    into_lead: bool = False  # lead in over the live outgoing frames so this shot lands full on the cut
     turn: int = 0  # 90 or -90: a wide clip turned on its side to fill a tall frame
     keep_audio: bool = False  # keep this shot's spoken/own audio mixed over ducked music
 
@@ -414,7 +418,9 @@ def render(shots: list[Shot], music: Path, out: Path, size: str, fps: float = 30
                 from .rapid import into_file
 
                 into_file(shots[k].into, tmp / f"s{k - 1:04d}.mp4", tmp / f"s{k:04d}.mp4", fps, seed=k,
-                          cutout=str(shots[k].fxo.get("cutout", "auto")))
+                          cutout=str(shots[k].fxo.get("cutout", "auto")),
+                          steps=shots[k].into_steps, hold=shots[k].into_hold,
+                          frames_n=shots[k].into_frames, lead=shots[k].into_lead)
         lst = tmp / "shots.txt"
         lst.write_text("".join(f"file 's{k:04d}.mp4'\n" for k in range(len(shots))), encoding="utf-8")
         vf = "null"

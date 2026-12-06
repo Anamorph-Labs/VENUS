@@ -437,7 +437,10 @@ hook and the payoff full frame unless the payoff *is* a number.
   over ducked music, and `"clip": "venus:endcard"` (or `"venus:endcard-dark"`)
   draws the designer Venus SVG lockup card natively.
   Poses come in on a stepped white outline of the new subject (or one sliding
-  in from the side); a clean breather can arrive on shards or a clean `diamond`
+  in from the side), with optional per-shot `into_steps`, `into_hold`,
+  `into_frames`, and `"into_lead": true` so reveals lead in over the live
+  outgoing frames and land full on the target cut time; a clean breather can
+  arrive on shards or a clean `diamond`
   wipe; the ending calms down with two longer shots that arrive in boxes, then
   in white steps. Each pose is moved so its face lands where the last one's was.
   Pictures and clips with a clear subject become poses (people first); every

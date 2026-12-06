@@ -246,7 +246,9 @@ behind it a frame or two at a time, through a strip,
 slash, sweeping diagonal, sliding or growing band, rotating rectangle, circle
 (centred or anchored) or boxes that grow and shrink, with light motion blur
 on the fast background flips (`bg_crop` to crop out corner watermarks), stepped
-white outlines or a clean diamond wipe between poses, composited pre-approval
+white outlines (with per-shot `into_steps`, `into_hold`, `into_frames` and
+`into_lead` to lead in over live outgoing frames and land full on the hit) or a
+clean diamond wipe between poses, composited pre-approval
 plan stills, shot-level `keep_audio` (ducking music under spoken dialogue),
 native `venus:endcard` lockup cards, and a calm ending. `--turn 90` turns wide
 clips to fill a tall frame. It flashes a great deal: add a flashing-lights

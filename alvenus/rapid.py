@@ -471,34 +471,85 @@ def _scaled(m: np.ndarray, sc: float, dx: float = 0.0) -> np.ndarray:
     return np.asarray(im, np.float32) / 255
 
 
-def into(kind: str, prev: np.ndarray, frames: np.ndarray, mask: np.ndarray | None, seed: int = 0) -> np.ndarray:
-    """The first frames of a shot redone as it comes in over `prev` (the last frame before it)."""
+def into_span(kind: str, steps: int = 0, hold: int = 0, frames_n: int = 0) -> int:
+    """How many frames `into` takes for `kind`, with optional step/hold/frame overrides."""
     if kind in ("", "cut", None):
-        return frames
+        return 0
+    if kind.startswith("outline"):
+        st = max(1, int(steps)) if steps else 3
+        hd = max(1, int(hold)) if hold else 2
+        return st * hd
+    if frames_n and int(frames_n) > 0:
+        return max(1, int(frames_n))
+    return {"shards": 12, "diamond": 10, "boxes": 10, "steps": 9}.get(kind, 0)
+
+
+def into(kind: str, prev: np.ndarray, frames: np.ndarray, mask: np.ndarray | None, seed: int = 0, *,
+         steps: int = 0, hold: int = 0, frames_n: int = 0, lead: bool = False) -> np.ndarray:
+    """Transition frames for `kind`.
+    When `lead=False` (default): redoes the first frames of `frames` over `prev` (3D frame or 4D clip).
+    When `lead=True`: returns the `span` lead-in frames over the live `prev` frames so `frames[0]` lands
+    full on the shot boundary."""
+    if kind in ("", "cut", None):
+        return frames[:0] if lead else frames
     if kind not in INTO:
         raise SystemExit(f"into {kind!r}: choose one of {', '.join(INTO)}")
-    out = frames.copy()
     n, h, w, _ = frames.shape
-    P = prev.astype(np.float32)
-    white = np.full_like(P, 246.0)
+    prev_live = prev.ndim == 4
+    def prev_at(k: int) -> np.ndarray:
+        if prev_live:
+            return prev[min(k, len(prev) - 1)].astype(np.float32)
+        return prev.astype(np.float32)
+    def targ_at(k: int) -> np.ndarray:
+        return frames[0].astype(np.float32) if lead else frames[min(k, n - 1)].astype(np.float32)
+    white = np.full((h, w, 3), 246.0, np.float32)
     rng = np.random.default_rng(seed)
+    span_want = into_span(kind, steps=steps, hold=hold, frames_n=frames_n)
+    max_span = len(prev) if (lead and prev_live) else (max(1, n - 1) if not lead else span_want)
+    span = min(max_span, span_want)
+    out = np.empty((span, h, w, 3), np.uint8) if lead else frames.copy()
+    if span <= 0:
+        return out
     if kind.startswith("outline"):
         if mask is None:
+            if lead:
+                for k in range(span):
+                    out[k] = np.clip(prev_at(k), 0, 255).astype(np.uint8)
             return out
-        steps = [0.82, 0.92, 1.0]
+        st = max(1, int(steps)) if steps else 3
+        hd = max(1, int(hold)) if hold else 2
+        if st == 3:
+            scales = [0.82, 0.92, 1.0]
+        elif st == 1:
+            scales = [1.0]
+        else:
+            lo = max(0.60, 1.0 - 0.10 * (st - 1))
+            scales = [float(x) for x in np.linspace(lo, 1.0, st)]
+        # White mix per hold frame: frame 0 solid white; subsequent frames step down into the picture.
+        if hd == 1:
+            mixes = [1.0]
+        elif hd == 2:
+            mixes = [1.0, 0.55]
+        elif hd == 3:
+            mixes = [1.0, 0.55, 0.25]
+        else:
+            mixes = [1.0] + [float(x) for x in np.linspace(0.55, 0.0, hd - 1)]
         edge = kind == "outline-edge"
         k = 0
-        for si, sc in enumerate(steps):
-            dx = (0.55 * (1 - si / (len(steps) - 1))) if edge else 0.0
+        for si, sc in enumerate(scales):
+            dx = (0.55 * (1 - si / max(1, len(scales) - 1))) if edge else 0.0
             ms = _scaled(mask, sc, dx)[..., None]
-            for look in ("white", "half"):
-                if k >= n - 1:
+            for wm in mixes:
+                if k >= span:
                     return out
-                if look == "white":
-                    out[k] = np.clip(P * (1 - ms) + white * ms, 0, 255).astype(np.uint8)
+                P = prev_at(k)
+                if wm >= 0.999:
+                    inside = white
+                elif wm <= 0.001:
+                    inside = targ_at(k)
                 else:
-                    inside = 0.55 * white + 0.45 * frames[k].astype(np.float32)
-                    out[k] = np.clip(P * (1 - ms) + inside * ms, 0, 255).astype(np.uint8)
+                    inside = wm * white + (1.0 - wm) * targ_at(k)
+                out[k] = np.clip(P * (1 - ms) + inside * ms, 0, 255).astype(np.uint8)
                 k += 1
         return out
     if kind == "shards":
@@ -514,32 +565,29 @@ def into(kind: str, prev: np.ndarray, frames: np.ndarray, mask: np.ndarray | Non
                 a, b, c, d = pts[y][x], pts[y][x + 1], pts[y + 1][x], pts[y + 1][x + 1]
                 tris += [(a, b, d), (a, d, c)] if rng.random() < 0.5 else [(a, b, c), (b, d, c)]
         order = rng.permutation(len(tris))
-        span = min(n - 1, 12)
         for k in range(span):
             im = Image.new("L", (w, h), 0)
             dr = ImageDraw.Draw(im)
             for t in order[: int(len(tris) * (k + 1) / (span + 1))]:
                 dr.polygon(tris[t], fill=255)
             mm = np.asarray(im, np.float32)[..., None] / 255
-            out[k] = np.clip(P * (1 - mm) + frames[k].astype(np.float32) * mm, 0, 255).astype(np.uint8)
+            out[k] = np.clip(prev_at(k) * (1 - mm) + targ_at(k) * mm, 0, 255).astype(np.uint8)
         return out
     if kind == "diamond":
         yy, xx = _grid(w, h)
         dist = np.abs(xx - w / 2) + np.abs(yy - h / 2)
         far = w / 2 + h / 2 + 1.0
-        span = min(n - 1, 10)
         for k in range(span):
             r = ease((k + 1) / (span + 1)) * far
             mm = np.clip(r - dist + 0.5, 0, 1).astype(np.float32)[..., None]
-            out[k] = np.clip(P * (1 - mm) + frames[k].astype(np.float32) * mm, 0, 255).astype(np.uint8)
+            out[k] = np.clip(prev_at(k) * (1 - mm) + targ_at(k) * mm, 0, 255).astype(np.uint8)
         return out
     if kind == "boxes":
-        span = min(n - 1, 10)
         for k in range(span):
-            a = min(1.0, (k + 1) / 4)
+            a = min(1.0, (k + 1) / max(1, min(4, span)))
             mm = window("boxes", a, w, h, (0.5, 0.5))[..., None]
-            under = P if k < 6 else np.zeros_like(P)
-            out[k] = np.clip(under * (1 - mm) + frames[k].astype(np.float32) * mm, 0, 255).astype(np.uint8)
+            under = prev_at(k) if k < max(1, span - 4) else np.zeros((h, w, 3), np.float32)
+            out[k] = np.clip(under * (1 - mm) + targ_at(k) * mm, 0, 255).astype(np.uint8)
         return out
     # steps: white boxes step down the frame; each turns half see-through, then into the new shot
     rows = 4
@@ -549,15 +597,15 @@ def into(kind: str, prev: np.ndarray, frames: np.ndarray, mask: np.ndarray | Non
     def box(i):
         y0, y1 = h * (0.1 + 0.2 * i), h * (0.1 + 0.2 * i + 0.18)
         return (box_w * np.clip(np.minimum(yy - y0, y1 - yy) + 0.5, 0, 1))[..., None]
-    span = min(n - 1, rows * 2 + 1)
+    stride = max(1, round(span / (rows + 0.5)))
     for k in range(span):
-        fr = P.copy()
+        fr = prev_at(k).copy()
         for i in range(rows):
-            age = k - 2 * i
+            age = k - stride * i
             if age < 0:
                 break
             bm = box(i)
-            new = frames[k].astype(np.float32)
+            new = targ_at(k)
             inside = white if age == 0 else (0.5 * white + 0.5 * new) if age == 1 else new
             fr = fr * (1 - bm) + inside * bm
         out[k] = np.clip(fr, 0, 255).astype(np.uint8)
@@ -724,8 +772,10 @@ def _line_up(shots: list, looked: list) -> None:
         prev = h
 
 
-def into_file(kind: str, prev_file: Path, file: Path, fps: float, seed: int = 0, cutout: str = "auto") -> None:
-    """Redo the start of a rendered shot as it comes in over the last frame of the shot before."""
+def into_file(kind: str, prev_file: Path, file: Path, fps: float, seed: int = 0, cutout: str = "auto", *,
+              steps: int = 0, hold: int = 0, frames_n: int = 0, lead: bool = False) -> None:
+    """Apply `into` transition between `prev_file` and `file`.
+    When `lead=True`, leads in over the live tail frames of `prev_file` so `file` lands full on the cut."""
     from .fxrender import read_frames, write_frames
 
     prev, _ = read_frames(prev_file, fps=fps)
@@ -735,7 +785,15 @@ def into_file(kind: str, prev_file: Path, file: Path, fps: float, seed: int = 0,
         from .cutout import masks
 
         mask = solid(masks(frames[:1], cutout)[0])
-    write_frames(into(kind, prev[-1], frames, mask, seed), fps, file)
+    if lead:
+        span = min(len(prev) - 1, into_span(kind, steps=steps, hold=hold, frames_n=frames_n))
+        if span > 0:
+            tail = into(kind, prev[-span:], frames, mask, seed, steps=steps, hold=hold, frames_n=frames_n, lead=True)
+            out_prev = prev.copy()
+            out_prev[-len(tail):] = tail
+            write_frames(out_prev, fps, prev_file)
+        return
+    write_frames(into(kind, prev[-1], frames, mask, seed, steps=steps, hold=hold, frames_n=frames_n, lead=False), fps, file)
 
 
 def preview_shot(sh, size: tuple[int, int], look: str = "natural", fps: float = 8.0) -> list[np.ndarray]:
@@ -803,6 +861,13 @@ def plan_sheet(shots: list, out: Path, aspect: str = "16:9", look: str = "natura
                    + (f" blur={o['blur']}" if o.get("blur") else "")
                    if "rapid" in (sh.fx or []) else (",".join(sh.fx) if sh.fx else "plain"))
         into_info = f"into={sh.into}" if getattr(sh, "into", "") else ""
+        if into_info:
+            if getattr(sh, "into_lead", False):
+                into_info += "(lead)"
+            if getattr(sh, "into_steps", 0) or getattr(sh, "into_hold", 0):
+                into_info += f" {getattr(sh, 'into_steps', 0) or 3}x{getattr(sh, 'into_hold', 0) or 2}f"
+            elif getattr(sh, "into_frames", 0):
+                into_info += f" {getattr(sh, 'into_frames', 0)}f"
         head = f"{k + 1}  {Path(str(sh.clip)).stem[:20]}  @{t:.2f}s ({float(sh.length):.2f}s)  [{fx_info}]  {into_info}".strip()
         d.text((pad, y), head, font=f_sub, fill=blue)
         y += label_h - 6

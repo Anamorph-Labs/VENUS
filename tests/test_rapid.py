@@ -334,6 +334,38 @@ class Plan(unittest.TestCase):
             y = load_audio(out, 16000)
             self.assertGreater(float(np.sqrt((y ** 2).mean())), 0.05)
 
+    def test_into_lead_uses_live_outgoing_frames_and_custom_steps_hold(self):
+        # 12 live outgoing frames whose background brightness increases every frame
+        prev_live = np.stack([np.full((60, 80, 3), 20 + k * 8, np.uint8) for k in range(12)])
+        frames = np.full((15, 60, 80, 3), (30, 60, 200), np.uint8)
+        mask = np.zeros((60, 80), np.float32)
+        mask[20:40, 30:50] = 1.0
+        lead = rapid.into("outline", prev_live, frames, mask, steps=4, hold=3, lead=True)
+        self.assertEqual(lead.shape, (12, 60, 80, 3))
+        # Outside mask, each lead-in frame keeps its own live outgoing background
+        self.assertNotEqual(int(lead[0, 5, 5, 0]), int(lead[11, 5, 5, 0]))
+        self.assertEqual(int(lead[5, 5, 5, 0]), int(prev_live[5, 5, 5, 0]))
+        # Inside mask on step starts (0, 3, 6, 9): solid white (~246); on hold frame 2: fading toward incoming
+        self.assertGreater(int(lead[9, 30, 40, 0]), 235)
+        self.assertLess(int(lead[11, 30, 40, 0]), int(lead[10, 30, 40, 0]))
+
+    def test_into_frames_override_and_plan_roundtrip(self):
+        self.assertEqual(rapid.into_span("boxes", frames_n=5), 5)
+        self.assertEqual(rapid.into_span("outline", steps=2, hold=3), 6)
+        prev_live = np.full((8, 60, 80, 3), 25, np.uint8)
+        frames = np.full((10, 60, 80, 3), 180, np.uint8)
+        lead = rapid.into("boxes", prev_live, frames, None, frames_n=5, lead=True)
+        self.assertEqual(lead.shape, (5, 60, 80, 3))
+        with tempfile.TemporaryDirectory() as d:
+            plan_p = Path(d) / "p.montage.json"
+            sh = montage.Shot(clip="a.png", start=0.0, length=1.0, into="outline-edge",
+                              into_steps=4, into_hold=3, into_frames=0, into_lead=True)
+            montage.save_plan(plan_p, [sh], {"music": "m.wav", "out": "o.mp4", "aspect": "16:9"})
+            loaded, _ = montage.load_plan(plan_p)
+            self.assertEqual(loaded[0].into_steps, 4)
+            self.assertEqual(loaded[0].into_hold, 3)
+            self.assertTrue(loaded[0].into_lead)
+
 
 class Reading(unittest.TestCase):
     def test_a_held_subject_is_counted(self):
