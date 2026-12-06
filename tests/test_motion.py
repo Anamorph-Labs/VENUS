@@ -56,6 +56,23 @@ class Effects(unittest.TestCase):
         after = _frames(out, 2.0)
         self.assertGreater(np.abs(after[-1].astype(int) - before[-1]).mean(), 2)
 
+    def test_pulse_dots_overlay_and_fx_breathe(self):
+        from alvenus import fx
+
+        self.assertTrue(motion.has_overlay({"pulse_dots": True}))
+        out = self._plain()
+        before = _frames(out, 2.0)
+        motion.overlay(out, {"pulse_dots": {"x": 0.5, "y": 0.5, "colour": "#2B4A78"}}, 2.0, W, H, FPS)
+        after = _frames(out, 2.0)
+        self.assertGreater(np.abs(after[0].astype(int) - before[0]).mean(), 0.5)
+        self.assertGreater(np.abs(after[3].astype(int) - after[0]).mean(), 0.2)
+
+        frames = np.full((12, 180, 320, 3), 246, np.uint8)
+        fx_out = fx.apply(frames, 12.0, ["pulse-dots"], {"colour": "#2B4A78", "x": 0.5, "y": 0.5})
+        self.assertEqual(fx_out.shape, frames.shape)
+        self.assertGreater(int(np.abs(fx_out[0].astype(int) - frames[0]).max()), 80)
+        self.assertGreater(float(np.abs(fx_out[4].astype(int) - fx_out[0]).mean()), 0.02)
+
     def test_pictures_make_every_frame(self):
         for sc in ({"type": "image", "file": str(self.still), "alive": ["rain", "clouds", "depth", "ripples"]},
                    {"type": "image", "file": str(self.still), "scan_lift": {"to": str(self.clip)}},

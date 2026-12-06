@@ -3,7 +3,8 @@
 Overlays drawn over any scene:
 - `"stamp"`: a word slams onto the picture like a rubber stamp, with uneven ink;
 - `"strike"`: a word is struck through by hand and a new one is written in;
-- `"notes"`: hand-drawn underlines, circles, arrows, crosses and short notes.
+- `"notes"`: hand-drawn underlines, circles, arrows, crosses and short notes;
+- `"pulse_dots"`: staggered breathing/pulsing dots (defaults to the brand accent).
 
 Pictures:
 - `"scan_lift"` (image scene): a line of light scans the still print, then the
@@ -423,13 +424,51 @@ def _notes_layer(sc, notes, t, w, h, frame, cache):
     return L.done(), (0, 0), settled
 
 
+def pulse_dots_patch(t: float, w: int, h: int, colour=(43, 74, 120), x: float = 0.5, y: float = 0.84,
+                     count: int = 3, size: float = 1.0, period: float = 1.1,
+                     stagger: float = 0.18) -> tuple[Image.Image, tuple[int, int]]:
+    """Anti-aliased staggered breathing dots patch (RGBA) and top-left (x0, y0)."""
+    col = _rgb(colour, DEEP_BLUE) if not isinstance(colour, tuple) else tuple(int(c) for c in colour[:3])
+    count = max(1, min(9, int(count)))
+    base_r = max(2.0, min(w, h) * 0.0085 * float(size))
+    spacing = base_r * 3.55
+    max_r = base_r * 1.25
+    pw = max(4, int(math.ceil((count - 1) * spacing + max_r * 2 + 6)))
+    ph = max(4, int(math.ceil(max_r * 2 + 6)))
+    sc = 2
+    ov = Image.new("RGBA", (pw * sc, ph * sc), (0, 0, 0, 0))
+    d = ImageDraw.Draw(ov)
+    cx0, cy0 = (pw * sc) / 2.0, (ph * sc) / 2.0
+    per = max(0.2, float(period))
+    for i in range(count):
+        dx = (i - (count - 1) / 2.0) * spacing * sc
+        ph_i = math.sin(2.0 * math.pi * ((t - float(stagger) * i) / per))
+        r = base_r * sc * (0.95 + 0.30 * max(0.0, ph_i))
+        al = int(round(255 * (0.45 + 0.55 * (ph_i + 1.0) / 2.0)))
+        d.ellipse([cx0 + dx - r, cy0 - r, cx0 + dx + r, cy0 + r], fill=col + (al,))
+    patch = ov.resize((pw, ph), Image.LANCZOS)
+    return patch, (int(round(float(x) * w - pw / 2.0)), int(round(float(y) * h - ph / 2.0)))
+
+
+def _pulse_dots_layer(sc: dict, spec, t: float, w: int, h: int, frame: np.ndarray, cache: dict):
+    cfg = spec if isinstance(spec, dict) else {}
+    col = cfg.get("colour") or sc.get("_accent") or DEEP_BLUE
+    img, pos = pulse_dots_patch(
+        t, w, h, colour=col,
+        x=float(cfg.get("x", 0.5)), y=float(cfg.get("y", 0.84)),
+        count=int(cfg.get("count", 3)), size=float(cfg.get("size", 1.0)),
+        period=float(cfg.get("period", 1.1)), stagger=float(cfg.get("stagger", 0.18)),
+    )
+    return img, pos, False
+
+
 def hand_notes(sc: dict):
     """The scene's hand-drawn notes. On a line chart, "notes" are the chart's own pinned labels."""
     return None if sc.get("type") == "line_chart" else sc.get("notes")
 
 
 def has_overlay(sc: dict) -> bool:
-    return bool(sc.get("stamp") or sc.get("strike") or hand_notes(sc))
+    return bool(sc.get("stamp") or sc.get("strike") or hand_notes(sc) or sc.get("pulse_dots"))
 
 
 def _paste(frame: np.ndarray, img: Image.Image, xy: tuple[float, float]) -> np.ndarray:
@@ -461,6 +500,8 @@ class OverlayModifier:
             self.specs.append((_strike_layer, sc["strike"]))
         if hand_notes(sc):
             self.specs.append((_notes_layer, list(sc["notes"])))
+        if sc.get("pulse_dots"):
+            self.specs.append((_pulse_dots_layer, {} if sc["pulse_dots"] is True else sc["pulse_dots"]))
         self.caches = [dict() for _ in self.specs]
         self.held: list = [None] * len(self.specs)
         sc_ang = float(sc.get("shutter_angle", sc.get("_shutter_angle", 0.0)))

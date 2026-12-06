@@ -133,8 +133,9 @@ class Shot:
     frame: list | None = None  # [zoom, x, y]: reframed to line up with the shot before (a match cut)
     fx: list = field(default_factory=list)  # creative effects, in order (see fx.py), e.g. ["solid", "speedlines"]
     fxo: dict = field(default_factory=dict)  # their settings, e.g. {"copies": 3, "size": 0.22}
-    into: str = ""  # how it comes in over the shot before: outline, outline-edge, shards, boxes, steps (see rapid.py)
+    into: str = ""  # how it comes in over the shot before: outline, outline-edge, shards, diamond, boxes, steps (see rapid.py)
     turn: int = 0  # 90 or -90: a wide clip turned on its side to fill a tall frame
+    keep_audio: bool = False  # keep this shot's spoken/own audio mixed over ducked music
 
     def source_length(self) -> float:
         s1 = self.speed if self.speed_end is None else self.speed_end
@@ -303,6 +304,64 @@ def _shot_filter(sh: Shot, src_size, w: int, h: int, fps: float, look: str, refr
     return vf
 
 
+def venus_endcard(size: tuple[int, int], dark: bool = False, width_share: float = 0.42) -> Path:
+    """Render the native Venus / Anamorph Labs end card using the designer SVG lockup."""
+    import shutil
+    import subprocess
+    from PIL import Image
+
+    w, h = int(size[0]), int(size[1])
+    out = Path(tempfile.gettempdir()) / f"alvenus-endcard-{'dark' if dark else 'light'}-{w}x{h}-{int(round(width_share * 100))}.png"
+    if out.exists() and out.stat().st_size > 0:
+        return out
+    bg_col = (34, 32, 29) if dark else (246, 242, 234)
+    svg = Path(__file__).with_name("studio_fonts") / f"venus-lockup-{'dark' if dark else 'light'}.svg"
+    logo_im: Image.Image | None = None
+    if svg.exists() and shutil.which("qlmanage"):
+        with tempfile.TemporaryDirectory(prefix="alvenus-svg-") as td:
+            res = subprocess.run(["qlmanage", "-t", "-s", "1600", "-o", td, str(svg)], capture_output=True)
+            cand = Path(td) / f"{svg.name}.png"
+            if res.returncode == 0 and cand.exists():
+                raw = Image.open(cand).convert("RGB")
+                arr = np.asarray(raw, np.uint8)
+                mask = np.any(arr > 20, axis=2) if dark else np.any(arr < 248, axis=2)
+                ys, xs = np.nonzero(mask)
+                if len(xs) and len(ys):
+                    raw = raw.crop((int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1))
+                tw = max(8, round(w * width_share))
+                th = max(4, round(raw.height * (tw / max(1, raw.width))))
+                raw = raw.resize((tw, th), Image.LANCZOS)
+                if not dark:
+                    arr_r = np.asarray(raw, np.float32) * (np.array(bg_col, np.float32) / 255.0)
+                    logo_im = Image.fromarray(np.clip(arr_r, 0, 255).astype(np.uint8)).convert("RGBA")
+                else:
+                    logo_im = raw.convert("RGBA")
+    if logo_im is None:
+        mark = Path(__file__).with_name("mark") / f"made-with-venus-{'dark' if dark else 'light'}.png"
+        if mark.exists():
+            raw = Image.open(mark).convert("RGBA")
+            tw = max(8, round(w * width_share))
+            th = max(4, round(raw.height * (tw / max(1, raw.width))))
+            logo_im = raw.resize((tw, th), Image.LANCZOS)
+    canvas = Image.new("RGBA", (w, h), bg_col + (255,))
+    if logo_im is not None:
+        lx = (w - logo_im.width) // 2
+        ly = round(h * 0.44 - logo_im.height / 2)
+        canvas.alpha_composite(logo_im, (lx, ly))
+    canvas.convert("RGB").save(out)
+    return out
+
+
+def resolve_clip(clip: str, size: tuple[int, int]) -> str:
+    """Resolve virtual clip specs like `venus:endcard` to a rendered PNG path."""
+    s = str(clip or "").strip()
+    if s in ("venus:endcard", "venus:endcard-light"):
+        return str(venus_endcard(size, dark=False))
+    if s == "venus:endcard-dark":
+        return str(venus_endcard(size, dark=True))
+    return clip
+
+
 def render(shots: list[Shot], music: Path, out: Path, size: str, fps: float = 30.0, look: str = "natural",
            title: str | None = None, accent: str = "#FFD23F", reframe_wide: bool = True,
            title_style: str = "stamp", mark: bool = False, stems_dir: Path | None = None) -> list[str]:
@@ -311,23 +370,25 @@ def render(shots: list[Shot], music: Path, out: Path, size: str, fps: float = 30
     w, h = (int(x) for x in size.split("x"))
     total = sum(s.length for s in shots)
     tmp = Path(tempfile.mkdtemp(prefix="alvenus-m-", dir=out.parent))
-    sizes = {s.clip: video_size(s.clip) or (w, h) for s in shots}
+    resolved = [resolve_clip(s.clip, (w, h)) for s in shots]
+    sizes = {p: video_size(p) or (w, h) for p in set(resolved)}
     notes: list[str] = []
 
     def one(k: int) -> None:
         sh = shots[k]
+        clip_path = resolved[k]
         need = sh.source_length() + 0.2
         track = None
-        sw, shh = sizes[sh.clip]
-        still = Path(sh.clip).suffix.lower() in IMAGES
+        sw, shh = sizes[clip_path]
+        still = Path(clip_path).suffix.lower() in IMAGES
         if reframe_wide and not still and not sh.turn and "rapid" not in sh.fx and sw / max(shh, 1) > 1.15 * w / h:
             from .reframe import track as follow
-            track = follow(Path(sh.clip), sh.start, sh.start + need)
-        src = ["-loop", "1", "-framerate", f"{fps:g}", "-t", f"{need:.3f}", "-i", sh.clip] if still else \
-              ["-ss", f"{sh.start:.3f}", "-t", f"{need:.3f}", "-i", sh.clip]
+            track = follow(Path(clip_path), sh.start, sh.start + need)
+        src = ["-loop", "1", "-framerate", f"{fps:g}", "-t", f"{need:.3f}", "-i", clip_path] if still else \
+              ["-ss", f"{sh.start:.3f}", "-t", f"{need:.3f}", "-i", clip_path]
         dest = tmp / f"s{k:04d}.mp4"
         run(["ffmpeg", "-nostdin", "-y", "-v", "error", *src, "-an",
-             "-vf", _shot_filter(sh, sizes[sh.clip], w, h, fps, look, track),
+             "-vf", _shot_filter(sh, sizes[clip_path], w, h, fps, look, track),
              *media.intermediate_encode(w, h, 14), str(dest)])
         if sh.fx:  # creative effects work on the finished frames of the shot
             from .fxrender import apply_file
@@ -339,7 +400,7 @@ def render(shots: list[Shot], music: Path, out: Path, size: str, fps: float = 30
                 from .learnstyle import matched
                 from .style import LOOKS
 
-                opts = {**sh.fxo, "turn": sh.turn, "_grade": matched(look, sh.clip) or LOOKS.get(look) or ""}
+                opts = {**sh.fxo, "turn": sh.turn, "_grade": matched(look, clip_path) or LOOKS.get(look) or ""}
                 with _HEAVY:  # one RAPID shot at a time: each holds a whole shot of frames in memory
                     apply_file(raw, dest, sh.fx, opts, seed=k)
             else:
@@ -368,23 +429,46 @@ def render(shots: list[Shot], music: Path, out: Path, size: str, fps: float = 30
             ass_file = ass
             vf = ass_filter(ass)
         fade = min(2.0, total / 4)
-        inputs = ["-f", "concat", "-safe", "0", "-i", str(lst), "-i", str(music)]
-        v_chain = f"[0:v]{vf},fade=t=out:st={total - 0.4:.3f}:d=0.4[vf]"
-        v_parts = [v_chain]
+        extra_inputs: list[str] = []
+        audio_clips: list[tuple[float, float, Path]] = []
+        cur_t = 0.0
+        for k, sh in enumerate(shots):
+            if sh.keep_audio and Path(resolved[k]).suffix.lower() not in IMAGES:
+                wav = tmp / f"a{k:04d}.wav"
+                af = (f"aresample=48000,aformat=channel_layouts=stereo,"
+                      f"afade=t=in:d=0.04,afade=t=out:st={max(0.0, sh.length - 0.04):.3f}:d=0.04")
+                run(["ffmpeg", "-nostdin", "-y", "-v", "error", "-ss", f"{max(0.0, sh.start):.3f}",
+                     "-t", f"{sh.length:.3f}", "-i", resolved[k], "-vn", "-af", af, str(wav)])
+                audio_clips.append((cur_t, cur_t + sh.length, wav))
+                extra_inputs += ["-i", str(wav)]
+            cur_t += sh.length
+        inputs = ["-f", "concat", "-safe", "0", "-i", str(lst), "-i", str(music), *extra_inputs]
         if mark and shots and total > 0.1:
             from . import endmark
 
             last_shot = tmp / f"s{len(shots) - 1:04d}.mp4"
             sample_at = max(0.0, shots[-1].length / 2)
-            logo, mparts, mnote = endmark.inline_filter("vf", 2, last_shot, total, w, h, sample_at=sample_at, out_label="v")
+            m_idx = 2 + len(audio_clips)  # the mark comes in after the music and any kept clip sound
+            logo, mparts, mnote = endmark.inline_filter("vf", m_idx, last_shot, total, w, h, sample_at=sample_at, out_label="v")
             inputs += ["-loop", "1", "-framerate", f"{fps:g}", "-t", f"{total + 0.2:.3f}", "-i", str(logo)]
-            v_parts += mparts
+            parts = [f"[0:v]{vf},fade=t=out:st={total - 0.4:.3f}:d=0.4[vf]", *mparts]
             notes.append(mnote)
         else:
-            v_parts = [f"[0:v]{vf},fade=t=out:st={total - 0.4:.3f}:d=0.4[v]"]
-        run(["ffmpeg", "-nostdin", "-y", "-v", "error", *inputs,
-             "-filter_complex", ";".join(v_parts) + ";"
-             f"[1:a]atrim=0:{total:.3f},asetpts=PTS-STARTPTS,afade=t=out:st={total - fade:.3f}:d={fade:.3f}[a]",
+            parts = [f"[0:v]{vf},fade=t=out:st={total - 0.4:.3f}:d=0.4[v]"]
+        if audio_clips:
+            cond = "+".join(f"between(t,{t0:.3f},{t1:.3f})" for t0, t1, _ in audio_clips)
+            duck = f"volume='if(gt({cond},0),0.28,1.0)':eval=frame"
+            parts.append(f"[1:a]atrim=0:{total:.3f},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,{duck},"
+                         f"afade=t=out:st={total - fade:.3f}:d={fade:.3f}[m0]")
+            mix_tags = ["[m0]"]
+            for idx, (t0, _, _) in enumerate(audio_clips, start=2):
+                ms = max(0, round(t0 * 1000))
+                parts.append(f"[{idx}:a]adelay={ms}|{ms}[ka{idx}]")
+                mix_tags.append(f"[ka{idx}]")
+            parts.append(f"{''.join(mix_tags)}amix=inputs={len(mix_tags)}:duration=first:normalize=0,atrim=0:{total:.3f}[a]")
+        else:
+            parts.append(f"[1:a]atrim=0:{total:.3f},asetpts=PTS-STARTPTS,afade=t=out:st={total - fade:.3f}:d={fade:.3f}[a]")
+        run(["ffmpeg", "-nostdin", "-y", "-v", "error", *inputs, "-filter_complex", ";".join(parts),
              "-map", "[v]", "-map", "[a]", "-t", f"{total:.3f}", *deliver(w, h, 19), "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(out)])
         if stems_dir is not None:
             from .nle import export_stems
@@ -409,7 +493,7 @@ def save_plan(path: Path, shots: list[Shot], settings: dict) -> None:
                        "the settings, then run: alvenus montage --plan THIS_FILE. Shot lengths follow the music's beat; "
                        "keep their sum the same to stay on the beat. Creative edits: each shot's fx lists its effects in order and "
                        "fxo their settings (see: alvenus fx --list). RAPID edits: \"into\" is how a shot comes in (outline, "
-                       "outline-edge, shards, boxes, steps, cut) and \"turn\" (90 or -90) turns a wide clip to fill a tall frame.",
+                       "outline-edge, shards, diamond, boxes, steps, cut) and \"turn\" (90 or -90) turns a wide clip to fill a tall frame.",
         **settings, "shots": [asdict(s) for s in shots]}, indent=2), encoding="utf-8")
 
 

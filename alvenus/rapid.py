@@ -29,19 +29,24 @@ from pathlib import Path
 
 import numpy as np
 
-WINDOWS = ("full", "strip", "slash", "band", "rect", "circle", "boxes")
-OPENS = ("grow", "shrink", "hold")
-INTO = ("outline", "outline-edge", "shards", "boxes", "steps", "cut")
+WINDOWS = ("full", "strip", "slash", "sweep", "band", "rect", "circle", "boxes")
+OPENS = ("grow", "shrink", "slide", "hold")
+INTO = ("outline", "outline-edge", "shards", "diamond", "boxes", "steps", "cut")
 IMAGES = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"}
 
 HELP = """rapid*      the subject frozen in place while other clips flip behind it, a new one
               every frame or two, through a window over the pose. Settings:
               clips=FOLDER (or a list of [file, second] in the plan), every=1..3 frames,
-              loop=N (repeat a cycle of N clips), window=full|strip|slash|band|rect|circle|boxes,
-              open=grow|shrink|hold, angle= (strip 0, slash 62), size= (band width,
-              0..1), start= and end= (when the window opens, 0..1 of the shot),
+              loop=N (repeat a cycle of N clips), window=full|strip|slash|sweep|band|rect|circle|boxes,
+              open=grow|shrink|slide|hold, angle= (strip 0, slash/sweep 62, band 90, rect 0),
+              rotate= (degrees rotated while opening), size= (band width, 0..1),
+              anchor=subject|head|center|x,y (where the window opens or closes),
+              start= and end= (when the window opens, 0..1 of the shot),
               base=own|black|live (what is around the window), bg=colour|mono,
+              bg_crop=x,y,w,h (0..1 crop on flipping backgrounds, e.g. 0,0,0.88,0.88),
+              blur=0..1 (light motion blur on the flipping background),
               darken=0..1 (the subject turns to a silhouette), grow= (push-in, 0.06),
+              live=1 (moving video subject cut out frame by frame instead of frozen),
               at=0..1 (which moment is frozen)"""
 
 
@@ -59,6 +64,8 @@ def amount(open_: str, p: float, lo: float = 0.0) -> float:
         return lo + (1 - lo) * ease(p)
     if open_ == "shrink":
         return 1 - (1 - lo) * ease(p)
+    if open_ == "slide":
+        return ease(p)
     return 1.0
 
 
@@ -74,31 +81,54 @@ def _grid(w: int, h: int) -> tuple[np.ndarray, np.ndarray]:
 
 
 def window(kind: str, a: float, w: int, h: int, anchor: tuple[float, float] = (0.5, 0.5),
-           angle: float | None = None, size: float | None = None) -> np.ndarray:
+           angle: float | None = None, size: float | None = None, slide: bool = False) -> np.ndarray:
     """The window as a soft mask (H x W, 0..1); a is how open it is (0..1)."""
     if kind not in WINDOWS:
         raise SystemExit(f"window {kind!r}: choose one of {', '.join(WINDOWS)}")
     if kind == "full":
         return np.ones((h, w), np.float32)
+    a = min(1.0, max(0.0, float(a)))
+    if a <= 1e-4 and not (kind == "band" and slide):
+        return np.zeros((h, w), np.float32)
     ax, ay = anchor[0] * w, anchor[1] * h
     yy, xx = _grid(w, h)
     X, Y = xx - ax, yy - ay
-    if kind in ("strip", "slash", "band"):
-        ang = math.radians(angle if angle is not None else {"strip": 0.0, "slash": 62.0, "band": 90.0}[kind])
-        d = np.abs(-math.sin(ang) * X + math.cos(ang) * Y)  # distance from the line through the anchor
-        corners = np.array([[-ax, -ay], [w - ax, -ay], [-ax, h - ay], [w - ax, h - ay]], np.float32)
-        far = float(np.abs(-math.sin(ang) * corners[:, 0] + math.cos(ang) * corners[:, 1]).max()) + 1
+    corners = np.array([[-ax, -ay], [w - ax, -ay], [-ax, h - ay], [w - ax, h - ay]], np.float32)
+    if kind in ("strip", "slash", "sweep", "band"):
+        ang = math.radians(angle if angle is not None else {"strip": 0.0, "slash": 62.0, "sweep": 62.0, "band": 90.0}[kind])
+        proj = -math.sin(ang) * X + math.cos(ang) * Y  # signed distance from the line through the anchor
+        cproj = -math.sin(ang) * corners[:, 0] + math.cos(ang) * corners[:, 1]
+        s_lo, s_hi = float(cproj.min()), float(cproj.max())
+        far = float(np.abs(cproj).max()) + 1
+        if kind == "sweep":
+            if a >= 0.999:
+                return np.ones((h, w), np.float32)
+            span = max(1.0, s_hi - s_lo)
+            center = s_lo + span * (0.05 + 0.45 * math.sin(a * math.pi * 0.5))
+            half = max(1.0, span * (0.015 + 0.52 * (a ** 1.6)))
+            return np.clip(half - np.abs(proj - center) + 0.5, 0, 1).astype(np.float32)
         if kind == "band":
-            half = (size if size is not None else 0.2) * min(w, h) / 2 * max(a, 0.02)
-        else:
-            half = max(1.0, a * far)
-        return np.clip(half - d + 0.5, 0, 1).astype(np.float32)
+            half = (size if size is not None else 0.2) * min(w, h) / 2
+            if slide:
+                start_c, end_c = s_lo + half * 0.5, s_hi - half * 0.5
+                center = start_c + (end_c - start_c) * a
+                return np.clip(half - np.abs(proj - center) + 0.5, 0, 1).astype(np.float32)
+            half = half * max(a, 0.02)
+            return np.clip(half - np.abs(proj) + 0.5, 0, 1).astype(np.float32)
+        half = max(1.0, a * far)
+        return np.clip(half - np.abs(proj) + 0.5, 0, 1).astype(np.float32)
     if kind == "rect":
-        hw = (0.35 + 0.65 * a) * w / 2
-        hh = max(2.0, a * h / 2)
-        return (np.clip(hw - np.abs(X) + 0.5, 0, 1) * np.clip(hh - np.abs(Y) + 0.5, 0, 1)).astype(np.float32)
+        ang = math.radians(angle if angle is not None else 0.0)
+        Xr = math.cos(ang) * X + math.sin(ang) * Y
+        Yr = -math.sin(ang) * X + math.cos(ang) * Y
+        cx = math.cos(ang) * corners[:, 0] + math.sin(ang) * corners[:, 1]
+        cy = -math.sin(ang) * corners[:, 0] + math.cos(ang) * corners[:, 1]
+        hw = a * (float(np.abs(cx).max()) + 1.0)
+        hh = a * (float(np.abs(cy).max()) + 1.0)
+        return (np.clip(hw - np.abs(Xr) + 0.5, 0, 1) * np.clip(hh - np.abs(Yr) + 0.5, 0, 1)).astype(np.float32)
     if kind == "circle":
-        r = a * math.hypot(w, h) * 0.5
+        far = float(np.hypot(corners[:, 0], corners[:, 1]).max()) + 1.0
+        r = a * far
         return np.clip(r - np.sqrt(X * X + Y * Y) + 0.5, 0, 1).astype(np.float32)
     # boxes: stacked rectangles that arrive one after another, centred on the anchor's column
     m = np.zeros((h, w), np.float32)
@@ -119,26 +149,47 @@ def _turn_vf(turn: int) -> str:
     return {90: "transpose=1,", -90: "transpose=2,", 270: "transpose=2,", 180: "hflip,vflip,"}.get(int(turn or 0), "")
 
 
+def _crop_vf(crop) -> str:
+    """Normalized [x, y, w, h] (or 'x,y,w,h' / dict) to an FFmpeg crop filter."""
+    if not crop:
+        return ""
+    if isinstance(crop, dict):
+        x, y, cw, ch = float(crop.get("x", 0)), float(crop.get("y", 0)), float(crop.get("w", 1)), float(crop.get("h", 1))
+    elif isinstance(crop, (list, tuple)) and len(crop) >= 4:
+        x, y, cw, ch = (float(v) for v in crop[:4])
+    elif isinstance(crop, str):
+        parts = [float(p.strip()) for p in crop.split(",") if p.strip()]
+        if len(parts) < 4:
+            raise SystemExit(f"bg_crop {crop!r}: use x,y,w,h (0..1)")
+        x, y, cw, ch = parts[:4]
+    else:
+        raise SystemExit(f"bg_crop {crop!r}: use [x, y, w, h] (0..1)")
+    return f"crop=iw*{cw:.4f}:ih*{ch:.4f}:iw*{x:.4f}:ih*{y:.4f},"
+
+
 _BITS: dict = {}  # frames already read, so a picture used in many poses is read once
 
 
 def read_bit(path: str, start: float, count: int, size: tuple[int, int], fps: float,
-             turn: int = 0, grade: str = "") -> np.ndarray:
+             turn: int = 0, grade: str = "", crop: str = "") -> np.ndarray:
     """`count` frames of a clip from `start` seconds (a picture: the picture), at the output size."""
-    key = (str(path), round(start, 3), count, tuple(size), round(fps, 3), int(turn or 0), grade)
+    key = (str(path), round(start, 3), count, tuple(size), round(fps, 3), int(turn or 0), grade, crop)
     if key not in _BITS:
         if len(_BITS) > 120:
             _BITS.clear()
-        _BITS[key] = _read_bit(path, start, count, size, fps, turn, grade)
+        _BITS[key] = _read_bit(path, start, count, size, fps, turn, grade, crop)
     return _BITS[key]
 
 
 def _read_bit(path: str, start: float, count: int, size: tuple[int, int], fps: float,
-              turn: int = 0, grade: str = "") -> np.ndarray:
+              turn: int = 0, grade: str = "", crop: str = "") -> np.ndarray:
+    from .montage import resolve_clip
+
     w, h = size
+    path = resolve_clip(path, (w, h))
     still = Path(path).suffix.lower() in IMAGES
     pre = ["-loop", "1", "-framerate", f"{fps:g}"] if still else ["-ss", f"{max(0.0, start):.3f}"]
-    vf = (f"{_turn_vf(turn)}fps={fps:g},scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1"
+    vf = (f"{crop}{_turn_vf(turn)}fps={fps:g},scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1"
           + (f",{grade}" if grade else ""))
     raw = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", *pre, "-i", str(path), "-an", "-vf", vf,
                           "-frames:v", str(count), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True).stdout
@@ -178,12 +229,61 @@ def clip_list(spec, seed: int = 0) -> list[list]:
 # --- the effect --------------------------------------------------------------------
 
 def solid(m: np.ndarray) -> np.ndarray:
-    """A cut-out made firm: a frozen subject must not let the flipping clips show through it.
-    Unsure edges (around 0.3 to 0.6) become solid; a 1 px soft edge stays."""
+    """A cut-out made firm: shrink 1 px inward to shed background fringe, then lightly feather."""
+    from PIL import Image, ImageFilter
+
     from .fx import blur
 
-    m = np.clip((m.astype(np.float32) - 0.3) / 0.3, 0, 1)
-    return np.clip(blur(m, 1.0), 0, 1)
+    m = np.clip((m.astype(np.float32) - 0.45) / 0.30, 0, 1)
+    eroded = Image.fromarray((m * 255).astype(np.uint8)).filter(ImageFilter.MinFilter(3))
+    m = np.asarray(eroded, np.float32) / 255.0
+    return np.clip(blur(m, 0.9), 0, 1)
+
+
+def defringe(frame: np.ndarray, m: np.ndarray) -> np.ndarray:
+    """Pull clean interior foreground colour onto semi-transparent edge pixels to kill edge halos."""
+    from .fx import blur
+
+    f = frame.astype(np.float32)
+    interior = (m > 0.85).astype(np.float32)
+    if interior.max() <= 0:
+        return f
+    edge = np.clip((0.95 - m) / 0.60, 0, 1) * (m > 0.02)
+    if edge.max() <= 0:
+        return f
+    num = blur(f * interior[..., None], 2.5)
+    den = blur(interior, 2.5)[..., None]
+    clean = np.where(den > 1e-4, num / np.maximum(den, 1e-4), f)
+    e3 = edge[..., None]
+    return np.clip(f * (1.0 - e3) + clean * e3, 0, 255)
+
+
+def smooth_masks(raw_masks: np.ndarray) -> np.ndarray:
+    """Repair sudden per-frame matte dropouts and smooth flicker across neighbouring frames."""
+    raw = raw_masks.astype(np.float32)
+    n = len(raw)
+    if n <= 1:
+        return raw
+    cur = raw.copy()
+    for k in range(n):
+        if k == 0 and n >= 3:
+            support = np.minimum(raw[1], raw[2])
+        elif k == n - 1 and n >= 3:
+            support = np.minimum(raw[-2], raw[-3])
+        elif 0 < k < n - 1:
+            left = np.max(raw[max(0, k - 2):k], axis=0)
+            right = np.max(raw[k + 1:min(n, k + 3)], axis=0)
+            support = np.minimum(left, right)
+        else:
+            continue
+        cur[k] = np.where(raw[k] < support - 0.12, np.maximum(raw[k], support), raw[k])
+    out = cur.copy()
+    for k in range(n):
+        prev_m = cur[max(0, k - 1)]
+        next_m = cur[min(n - 1, k + 1)]
+        blended = 0.2 * prev_m + 0.6 * cur[k] + 0.2 * next_m
+        out[k] = np.where(cur[k] > 0.85, np.maximum(blended, cur[k]), blended)
+    return np.clip(out, 0, 1)
 
 
 def _zoom(f: np.ndarray, z: float) -> np.ndarray:
@@ -210,24 +310,70 @@ def subject_anchor(m: np.ndarray, where: str = "subject") -> tuple[float, float]
     return (x0 + x1) / 2 / w, (y0 + y1) / 2 / h
 
 
+def _parse_anchor(spec, m: np.ndarray, kind_w: str) -> tuple[float, float]:
+    """Resolve `anchor`: subject, head, center, or explicit [x, y] / 'x,y'."""
+    if spec is None:
+        return subject_anchor(m, "head" if kind_w == "circle" else "subject")
+    if isinstance(spec, (list, tuple)) and len(spec) >= 2:
+        return float(spec[0]), float(spec[1])
+    s = str(spec).strip().lower()
+    if s in ("center", "centre"):
+        return 0.5, 0.5
+    if s in ("head", "subject"):
+        return subject_anchor(m, s)
+    if "," in s:
+        x_s, _, y_s = s.partition(",")
+        return float(x_s), float(y_s)
+    raise SystemExit(f"anchor {spec!r}: use subject, head, center, or x,y")
+
+
+def motion_blur(frame: np.ndarray, strength: float) -> np.ndarray:
+    """Light horizontal motion blur for fast-flipping RAPID backgrounds."""
+    if strength <= 0:
+        return frame
+    h, w = frame.shape[:2]
+    r = max(1, round(min(2.0, float(strength)) * max(w, h) * 0.012))
+    k = 2 * r + 1
+    f = frame.astype(np.float32)
+    padded = np.pad(f, ((0, 0), (r, r), (0, 0)), mode="edge")
+    cs = np.concatenate([np.zeros((h, 1, f.shape[2]), np.float32), np.cumsum(padded, axis=1, dtype=np.float32)], axis=1)
+    return (cs[:, k:, :] - cs[:, :-k, :]) / k
+
+
+def _as_bool(v) -> bool:
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, (int, float)):
+        return bool(v)
+    return str(v).strip().lower() in ("1", "true", "yes", "on")
+
+
 def run(s) -> None:
     """The `rapid` effect, on one shot (see fx.py's Shot)."""
-    from .cutout import masks
+    from .cutout import is_plain, masks
 
     n = s.n
     w, h = s.size
     i = int(round(float(s.opt("at", 0.0)) * (n - 1)))
     pose = s.original[i]
+    live = _as_bool(s.opt("live", False))
     kind = str(s.opt("cutout", "auto"))
-    m = solid(masks(pose[None], kind)[0])
+    if live:
+        cut_kind = ("plain" if is_plain(s.original[0]) else "person") if kind == "auto" else kind
+        raw_masks = smooth_masks(masks(s.original, cut_kind))
+        m = solid(raw_masks[0])
+    else:
+        raw_masks = None
+        m = solid(masks(pose[None], kind)[0])
     s._mask_pose = m
     kind_w = str(s.opt("window", "full"))
-    open_ = str(s.opt("open", "grow" if kind_w in ("strip", "slash", "circle", "boxes") else "hold"))
+    open_ = str(s.opt("open", "grow" if kind_w in ("strip", "slash", "sweep", "circle", "boxes") else "hold"))
     if open_ not in OPENS:
         raise SystemExit(f"open {open_!r}: choose one of {', '.join(OPENS)}")
     ang = s.opts.get("rapid.angle", s.opts.get("angle"))
+    rotate = float(s.opt("rotate", 0.0))
     size = s.opts.get("rapid.size", s.opts.get("size"))
-    anchor = subject_anchor(m, "head" if kind_w == "circle" else "subject")
+    anchor = _parse_anchor(s.opts.get("rapid.anchor", s.opts.get("anchor")), m, kind_w)
     t0, t1 = float(s.opt("start", 0.0)), float(s.opt("end", 0.75))
     every = max(1, min(6, int(s.opt("every", 2))))
     loop = max(0, int(s.opt("loop", 0)))
@@ -235,6 +381,8 @@ def run(s) -> None:
     grow = float(s.opt("grow", 0.06))
     base_ = str(s.opt("base", "own"))
     mono = str(s.opt("bg", "colour")) == "mono"
+    blur_s = float(s.opt("blur", 0.0))
+    bg_crop = _crop_vf(s.opts.get("rapid.bg_crop", s.opts.get("bg_crop")))
     turn = int(float(s.opt("turn", 0)))
     grade = str(s.opts.get("_grade", ""))
     clips = clip_list(s.opts.get("rapid.clips", s.opts.get("clips")), s.seed)
@@ -252,12 +400,12 @@ def run(s) -> None:
 
         todo = list(dict.fromkeys(want))
         with ThreadPoolExecutor(max(1, min(6, (os.cpu_count() or 2)))) as pool:
-            got = dict(zip(todo, pool.map(lambda k: read_bit(k[0], k[1], every, (w, h), s.fps, turn, grade), todo)))
+            got = dict(zip(todo, pool.map(lambda k: read_bit(k[0], k[1], every, (w, h), s.fps, turn, grade, bg_crop), todo)))
         bgs = [got[k] for k in want]
     else:
         bgs = [s.original[min(n - 1, f * every):min(n, f * every + every)] for f in range(flips)]
 
-    def bg_at(k: int) -> np.ndarray:  # one frame at a time: a whole shot in floats would not fit in memory at 1080p
+    def _raw_bg(k: int) -> np.ndarray:
         b = bgs[min(len(bgs) - 1, k // every)]
         f = b[min(len(b) - 1, k % every)].astype(np.float32)
         if mono:
@@ -265,28 +413,42 @@ def run(s) -> None:
             f = np.repeat(g[..., None], 3, -1)
         return f
 
-    pose_f = pose.astype(np.float32)
+    def bg_at(k: int) -> np.ndarray:  # one frame at a time: a whole shot in floats would not fit in memory at 1080p
+        f = _raw_bg(k)
+        if blur_s > 0:
+            if k >= every and k % every == 0:
+                f = 0.85 * f + 0.15 * _raw_bg(k - every)
+            f = motion_blur(f, blur_s)
+        return f
+
+    pose_f = defringe(pose, m) if not live else pose.astype(np.float32)
     m3 = m[..., None]
     out = np.empty_like(s.frames)
+    base_ang = float(ang) if ang is not None else {"strip": 0.0, "slash": 62.0, "sweep": 62.0, "band": 90.0}.get(kind_w, 0.0)
     for k in range(n):
         p = k / max(1, n - 1)
         q = (p - t0) / max(1e-3, t1 - t0)
-        a = amount(open_, q, 0.004 if kind_w in ("strip", "slash") else 0.12 if kind_w == "rect" else 0.0)
-        if q < 0 and open_ == "grow":
+        a = amount(open_, q, 0.0)
+        if q < 0 and open_ in ("grow", "slide"):
             a = 0.0
-        win = window(kind_w, a, w, h, anchor, None if ang is None else float(ang), None if size is None else float(size))
+        ang_k = (base_ang + rotate * ease(q)) if rotate else (None if ang is None else float(ang))
+        win = window(kind_w, a, w, h, anchor, ang_k, None if size is None else float(size), slide=(open_ == "slide"))
         if kind_w == "band" and open_ == "hold":
-            win = window(kind_w, 1.0, w, h, anchor, None if ang is None else float(ang), None if size is None else float(size))
+            win = window(kind_w, 1.0, w, h, anchor, ang_k, None if size is None else float(size))
         if base_ == "black":
             base = np.zeros_like(pose_f)
-        elif base_ == "live":
+        elif base_ == "live" or live:
             base = s.original[k].astype(np.float32)
         else:
             base = pose_f
+        src_f = s.original[k].astype(np.float32) if live else pose_f
+        mk = solid(raw_masks[k]) if live else m
+        mk3 = mk[..., None] if live else m3
         w3 = win[..., None]
         fr = base * (1 - w3) + bg_at(k) * w3
-        subj = pose_f * (1 - darken * ease(p * 1.4)) if darken else pose_f
-        fr = fr * (1 - m3) + subj * m3
+        subj_base = defringe(src_f, mk) if live else src_f
+        subj = subj_base * (1 - darken * ease(p * 1.4)) if darken else subj_base
+        fr = fr * (1 - mk3) + subj * mk3
         out[k] = _zoom(np.clip(fr, 0, 255).astype(np.uint8), 1 + grow * ease(p))
     s.frames = out
 
@@ -359,6 +521,16 @@ def into(kind: str, prev: np.ndarray, frames: np.ndarray, mask: np.ndarray | Non
             for t in order[: int(len(tris) * (k + 1) / (span + 1))]:
                 dr.polygon(tris[t], fill=255)
             mm = np.asarray(im, np.float32)[..., None] / 255
+            out[k] = np.clip(P * (1 - mm) + frames[k].astype(np.float32) * mm, 0, 255).astype(np.uint8)
+        return out
+    if kind == "diamond":
+        yy, xx = _grid(w, h)
+        dist = np.abs(xx - w / 2) + np.abs(yy - h / 2)
+        far = w / 2 + h / 2 + 1.0
+        span = min(n - 1, 10)
+        for k in range(span):
+            r = ease((k + 1) / (span + 1)) * far
+            mm = np.clip(r - dist + 0.5, 0, 1).astype(np.float32)[..., None]
             out[k] = np.clip(P * (1 - mm) + frames[k].astype(np.float32) * mm, 0, 255).astype(np.uint8)
         return out
     if kind == "boxes":
@@ -564,3 +736,84 @@ def into_file(kind: str, prev_file: Path, file: Path, fps: float, seed: int = 0,
 
         mask = solid(masks(frames[:1], cutout)[0])
     write_frames(into(kind, prev[-1], frames, mask, seed), fps, file)
+
+
+def preview_shot(sh, size: tuple[int, int], look: str = "natural", fps: float = 8.0) -> list[np.ndarray]:
+    """Render 3 composited stills (early, mid, end) of one shot for pre-approval review."""
+    from . import fx as fxmod
+    from . import montage as mt
+    from .learnstyle import matched
+    from .media import video_size
+    from .style import LOOKS
+
+    w, h = size
+    clip_path = mt.resolve_clip(sh.clip, (w, h))
+    still = Path(clip_path).suffix.lower() in IMAGES
+    need = sh.source_length() + 0.2
+    src_size = video_size(clip_path) or (w, h)
+    src = ["-loop", "1", "-framerate", f"{fps:g}", "-t", f"{need:.3f}", "-i", str(clip_path)] if still else \
+          ["-ss", f"{max(0.0, float(sh.start)):.3f}", "-t", f"{need:.3f}", "-i", str(clip_path)]
+    vf = mt._shot_filter(sh, src_size, w, h, fps, look, None)
+    raw = subprocess.run(["ffmpeg", "-nostdin", "-y", "-v", "error", *src, "-an", "-vf", vf,
+                          "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True).stdout
+    n = len(raw) // (w * h * 3)
+    if n == 0:
+        blank = np.full((h, w, 3), 34, np.uint8)
+        return [blank, blank, blank]
+    frames = np.frombuffer(raw[: n * w * h * 3], np.uint8).reshape(n, h, w, 3).copy()
+    if sh.fx:
+        opts = dict(sh.fxo or {})
+        if "rapid" in sh.fx:
+            opts = {**opts, "turn": sh.turn, "_grade": matched(look, clip_path) or LOOKS.get(look) or ""}
+        frames = fxmod.apply(frames, fps, sh.fx, opts, seed=0)
+    m = len(frames)
+    i0 = min(m - 1, 1 if m >= 4 else 0)
+    return [frames[i0], frames[min(m - 1, m // 2)], frames[m - 1]]
+
+
+def plan_sheet(shots: list, out: Path, aspect: str = "16:9", look: str = "natural") -> bool:
+    """One ivory contact sheet of composited RAPID stills (early, mid, end per shot) before render."""
+    from PIL import Image, ImageDraw, ImageFont
+
+    if not shots:
+        return False
+    sizes = {"16:9": (320, 180), "9:16": (180, 320), "1:1": (240, 240), "4:5": (224, 280)}
+    tw, th = sizes.get(aspect, (320, 180))
+    ivory, ink, blue = (246, 242, 234), (34, 32, 29), (43, 74, 120)
+    try:
+        f_title = ImageFont.truetype(str(Path(__file__).with_name("fonts") / "Inter-ExtraBold.otf"), 20)
+        f_sub = ImageFont.truetype(str(Path(__file__).with_name("fonts") / "Inter-SemiBold.otf"), 14)
+        f_tag = ImageFont.truetype(str(Path(__file__).with_name("fonts") / "DMMono-Regular.ttf"), 12)
+    except OSError:
+        f_title = f_sub = f_tag = ImageFont.load_default()
+    pad, gap, head_h, label_h = 20, 10, 42, 34
+    cols = 3
+    page = Image.new("RGB", (pad * 2 + cols * tw + (cols - 1) * gap,
+                             pad * 2 + head_h + len(shots) * (th + label_h + 14)), ivory)
+    d = ImageDraw.Draw(page)
+    d.text((pad, pad), f"RAPID plan stills ({len(shots)} shots, {sum(float(s.length) for s in shots):.2f} s)", font=f_title, fill=ink)
+    t = 0.0
+    y = pad + head_h
+    tags = ("early", "mid", "end")
+    for k, sh in enumerate(shots):
+        o = sh.fxo or {}
+        fx_info = (f"window={o.get('window', 'full')} open={o.get('open', 'hold')}"
+                   + (" live" if _as_bool(o.get("live", False)) else "")
+                   + (f" rot={o['rotate']}" if o.get("rotate") else "")
+                   + (f" blur={o['blur']}" if o.get("blur") else "")
+                   if "rapid" in (sh.fx or []) else (",".join(sh.fx) if sh.fx else "plain"))
+        into_info = f"into={sh.into}" if getattr(sh, "into", "") else ""
+        head = f"{k + 1}  {Path(str(sh.clip)).stem[:20]}  @{t:.2f}s ({float(sh.length):.2f}s)  [{fx_info}]  {into_info}".strip()
+        d.text((pad, y), head, font=f_sub, fill=blue)
+        y += label_h - 6
+        stills = preview_shot(sh, (tw, th), look=look)
+        for c, (fr, tg) in enumerate(zip(stills, tags)):
+            x = pad + c * (tw + gap)
+            page.paste(Image.fromarray(fr), (x, y))
+            d.rectangle([x, y, x + tw - 1, y + th - 1], outline=ink, width=1)
+            d.rectangle([x + 6, y + 6, x + 52, y + 24], fill=ink)
+            d.text((x + 10, y + 8), tg, font=f_tag, fill=ivory)
+        y += th + 20
+        t += float(sh.length)
+    page.save(out, quality=90)
+    return True

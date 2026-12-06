@@ -917,7 +917,7 @@ def cmd_montage(a: argparse.Namespace) -> None:
     mt.BAND = float(a.band) if getattr(a, "band", None) else 0.0
     if size_of(a.aspect, a.resolution) != ASPECTS[a.aspect]:
         fw, fh = (int(x) for x in size_of(a.aspect, a.resolution).split("x"))
-        small = media.below_frame([s.clip for s in shots], fw, fh)
+        small = media.below_frame([s.clip for s in shots if not str(s.clip).startswith("venus:")], fw, fh)
         print("   true 4K: titles and effects are drawn at 4K"
               + (f"; these clips are smaller than 4K, so they are enlarged and stay as sharp as they were shot: {', '.join(small[:8])}"
                  + (f" and {len(small) - 8} more" if len(small) > 8 else "") if small else ""))
@@ -940,7 +940,7 @@ def cmd_montage(a: argparse.Namespace) -> None:
             print(f"   {k + 1:>2} {Path(s.clip).name[:22]:22} {s.start:6.2f}s  {s.length:4.2f}s on screen  {s.why}{fxs}")
         print(f"planned {len(shots)} shots, {sum(s.length for s in shots):.1f} s, {a.aspect}, look {a.look}")
         sheet = out.with_suffix(".plan.jpg")
-        show = [f"the shots in order ({sheet})"] if plangate.shot_sheet(shots, sheet) else ["the shot list above"]
+        show = [f"the shots in order ({sheet})"] if plangate.shot_sheet(shots, sheet, aspect=a.aspect, look=a.look) else ["the shot list above"]
         blend_sheet = out.with_suffix(".blend.jpg")
         if blend_sheet.exists():
             show.insert(0, f"the reference beside your shots ({blend_sheet})")

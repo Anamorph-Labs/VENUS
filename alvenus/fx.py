@@ -49,6 +49,8 @@ Looks
 Shapes
   dots        the picture becomes glowing dots that scatter and (with
               shape=infinity|heart|circle|any text) gather into a shape
+  pulse-dots  staggered breathing/pulsing dots (colour=#2B4A78, x=0.5, y=0.84,
+              count=3, size=1.0, period=1.1, stagger=0.18)
   arrows      hand-drawn arrows pop in around the frame, one per beat
 Frozen subject (RAPID)
   rapid*      see below
@@ -77,7 +79,7 @@ NEEDS_CUTOUT = {"silhouette", "glow", "solid", "speedlines", "pop", "words", "be
 EFFECTS = ("silhouette", "glow", "solid", "speedlines", "pop", "words",
            "strobe-light", "burst", "starburst", "lightning", "sparks", "burn", "endstrobe",
            "sketch", "blueprint", "chalk", "flick", "negative", "xray", "poster", "pixel", "repeat", "strip", "smear",
-           "dots", "arrows", "behind", "mono", "fill", "rapid")
+           "dots", "pulse-dots", "arrows", "behind", "mono", "fill", "rapid")
 
 
 def hexrgb(s: str) -> np.ndarray:
@@ -865,13 +867,32 @@ def arrows(s: Shot) -> None:
     s.frames = np.stack(out)
 
 
+def pulse_dots(s: Shot) -> None:
+    from .motion import _paste, pulse_dots_patch
+
+    col = s.opt("colour", "#2B4A78")
+    x = float(s.opt("x", 0.5))
+    y = float(s.opt("y", 0.84))
+    count = int(s.opt("count", 3))
+    size = float(s.opt("size", 1.0))
+    period = float(s.opt("period", 1.1))
+    stagger = float(s.opt("stagger", 0.18))
+    h, w = s.frames.shape[1:3]
+    out = []
+    for k, f in enumerate(s.frames):
+        img, pos = pulse_dots_patch(k / max(1.0, s.fps), w, h, colour=col, x=x, y=y,
+                                    count=count, size=size, period=period, stagger=stagger)
+        out.append(_paste(f, img, pos))
+    s.frames = np.stack(out)
+
+
 RUN = {
     "silhouette": silhouette, "glow": glow, "solid": solid, "speedlines": speedlines, "pop": pop, "words": words, "behind": behind,
     "strobe-light": strobe_light, "burst": burst, "starburst": starburst, "lightning": lightning, "sparks": sparks,
     "burn": burn, "endstrobe": endstrobe,
     "sketch": _look("sketch"), "blueprint": _look("blueprint"), "chalk": _look("chalk"), "flick": flick,
     "negative": negative, "xray": xray, "poster": poster, "pixel": pixel, "repeat": repeat, "strip": strip, "smear": smear,
-    "dots": dots, "arrows": arrows, "mono": mono, "fill": fill, "rapid": lambda s: _rapid_run(s),
+    "dots": dots, "pulse-dots": pulse_dots, "arrows": arrows, "mono": mono, "fill": fill, "rapid": lambda s: _rapid_run(s),
 }
 
 

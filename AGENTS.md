@@ -422,14 +422,24 @@ hook and the payoff full frame unless the payoff *is* a number.
   `alvenus cutout clip.mp4 --out subject.mov` (person, object or plain
   background; free models fetched once, run on the computer).
 - **RAPID** (preset `rapid`, or `montage --rapid`): the frozen-subject reel.
-  Each pose holds a person or object perfectly still (cut out from one frame)
+  Each pose holds a person or object still (or moves frame-by-frame with `live=1`,
+  cut out across every frame of the clip)
   while other clips flip behind it every frame or two, seen through a window
-  that grows, shrinks or holds: full frame, a strip, a slash, a band, a
-  rectangle, a circle or stacked boxes, each shape used before any repeats.
+  that grows, shrinks, slides or holds: full frame, a strip, a slash, a sweeping
+  widening diagonal (`sweep`), a band (growing or `open=slide` across the frame),
+  a rectangle (with `rotate=` to turn while opening), a circle (`anchor=center`
+  for exact frame centre) or stacked boxes, each shape used before any repeats.
+  Add `blur=` (e.g. `0.5`) for light motion blur on the fast background flips, and
+  `bg_crop=` (e.g. `[0, 0, 0.88, 0.88]`) to crop corner marks out of background flips.
+  Before any render, the plan sheet draws three composited stills per RAPID shot
+  (early, mid, end) so the creator sees the cut-out, shape and flips first.
+  A montage shot can set `"keep_audio": true` to keep its spoken audio audible
+  over ducked music, and `"clip": "venus:endcard"` (or `"venus:endcard-dark"`)
+  draws the designer Venus SVG lockup card natively.
   Poses come in on a stepped white outline of the new subject (or one sliding
-  in from the side); one plain breather shot comes in on broken shards; the
-  ending calms down with two longer shots that arrive in boxes, then in white
-  steps. Each pose is moved so its face lands where the last one's was.
+  in from the side); a clean breather can arrive on shards or a clean `diamond`
+  wipe; the ending calms down with two longer shots that arrive in boxes, then
+  in white steps. Each pose is moved so its face lands where the last one's was.
   Pictures and clips with a clear subject become poses (people first); every
   clip also feeds the flipping. `--turn 90` (or -90) turns wide clips on their
   side to fill a tall frame. Every pose's window, timing and clips are in the
@@ -458,6 +468,9 @@ the story needs them, one or two a minute, not as decoration.
   0.62], "text": "still there", "at": 1.2}]`. Kinds: underline, circle, box,
   arrow, note, cross, tick. x and y run 0 to 1 across and down; look at the
   frame to place them. Strokes draw on like a hand, one after another.
+- **Pulsing dots** (any scene, or `alvenus fx --fx pulse-dots`): `"pulse_dots":
+  {"x": 0.5, "y": 0.84, "colour": "#2B4A78"}` (or `true` for the brand accent)
+  draws staggered breathing dots across the scene.
 - **Scan and lift** (image scene): `"scan_lift": {"to": "clip.mp4", "from": 12}`:
   the still sits as a print, a line of light scans down it, then it lifts up
   into the full-screen moving shot. For a memory or a photo coming alive.

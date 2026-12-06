@@ -48,8 +48,13 @@ def stop(what: str, path: Path, why: str, show: list[str], again: str) -> None:
     print(f"  3. then: {again}")
 
 
-def shot_sheet(shots: list, out: Path, cols: int = 8, th: int = 150) -> bool:
+def shot_sheet(shots: list, out: Path, cols: int = 8, th: int = 150, aspect: str = "16:9", look: str = "natural") -> bool:
     """One page with a frame of every planned shot, in order, with its number, clip and length."""
+    if any("rapid" in (getattr(s, "fx", None) or []) for s in shots):
+        from .rapid import plan_sheet
+
+        return plan_sheet(shots, out, aspect=aspect, look=look)
+
     from PIL import Image, ImageDraw
 
     from PIL import ImageFont
