@@ -48,7 +48,7 @@ jobs:
       - name: Test render with every add-on style
         run: |
           cp tools/ci-storyboard.json /tmp/sb.json
-          alvenus approve /tmp/sb.json --by "the test machine (a test render only)"
+          alvenus approve /tmp/sb.json --by "the test machine (a test render only)" --no-stills "a test render only"
           alvenus make /tmp/sb.json --draft --no-fix --out /tmp/base.mp4
           for f in alvenus/addons/styles/*.json; do
             [ -e "$f" ] || continue
