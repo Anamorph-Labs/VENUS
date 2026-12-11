@@ -28,6 +28,7 @@ STRENGTHS = [
     "Applies spring physics (`spring`, `snappy`, `bouncy`, `gentle`, `heavy`), `cubic-bezier(...)` curves, `swish` motion transitions, sub-pixel compositing and shutter-angle motion blur (`shutter_angle`, `motion_samples`).",
     "Accelerates renders with a shared 2 GiB LRU scene cache (`VENUS_CACHE_MB`), `--hw auto|off` hardware H.264 encoding (with `libx264` fallback), inline end marks, single-pass modifiers and parallel scene builders.",
     "Validates storyboards, briefs, brand kits, plans and recipes strictly (`alvenus schema --validate`), ships offline guides (`alvenus guide`), and returns structured `--json` errors.",
+    "Grades existing video files directly (`alvenus grade`): measures brightness, builds dark/mid/bright before/after stills for approval, grades in 16-bit RGB keeping exact source codec/profile/10-bit pixel format/colour/timecode with untouched audio, and refuses rather than falling back to H.264/AAC.",
     "Uses the creator's brand colours and fonts first, and checks every render against them.",
     "Waits for a clear ask: lays out nothing until the references are read and the creator has agreed to what their AI understood.",
     "Shows a storyboard and stills first (for a cut or a music edit: the plan of takes or shots); makes no video until the creator says yes.",

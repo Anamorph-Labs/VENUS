@@ -16,9 +16,11 @@ from .approval import fingerprint, stamp_path
 
 
 def kind(d: dict) -> str | None:
-    """"cut" or "montage" when the file is one of their plans, else None (a storyboard)."""
+    """"cut", "montage", or "grade" when the file is one of their plans, else None (a storyboard)."""
     if not isinstance(d, dict) or "scenes" in d:
         return None
+    if d.get("kind") == "grade" and "input" in d and "out" in d:
+        return "grade"
     if isinstance(d.get("shots"), list):
         return "montage"
     if "takes" in d and "picks" in d:

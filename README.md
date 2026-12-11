@@ -307,6 +307,11 @@ More explainer graphics for talking-head cuts: `--map "3=city.png|0.3,0.6 Old po
   - Pass `--json` on commands for machine-readable results and structured JSON error payloads (`{"ok": false, "error": {...}}`).
   - `alvenus guide` lists offline topics and `alvenus guide <topic>` opens one (including `alvenus guide how-to`).
 
+- **Format-preserving colour grading (`alvenus grade`, `alvenus guide grade`)**
+  - Grades an existing video file directly with `--exposure`, `--gamma`/`--midtones`, `--lift`/`--blacks`, `--highlights`/`--gain`, and `--saturation`.
+  - Measures brightness first (`--measure-only` to inspect only), builds a before/after contact sheet (`<out>.grade.jpg`) of representative dark, mid and bright scenes (or custom `--at D,M,B`), writes `<out>.grade.json`, and stops for `alvenus approve <out>.grade.json --by NAME` before rendering.
+  - Grades in 16-bit RGB while keeping the exact source codec and profile (including ProRes 422 HQ), bit depth and pixel format (e.g. `yuv422p10le`), colour metadata, frame rate, resolution, timecode and untouched audio stream (`-c:a copy`). Refuses explicitly if the source format cannot be preserved—never silently falling back to H.264/AAC.
+
 ## How it decides
 
 1. **Find takes**: split each file at pauses (FFmpeg `silencedetect`). Files are

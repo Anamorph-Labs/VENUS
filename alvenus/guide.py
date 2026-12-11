@@ -81,6 +81,20 @@ For walkthroughs and tutorials (`"kind": "how-to"` in `brief.json` or `"how_to":
 - Save a kit: `alvenus brand set --colour bg=#111317 --colour fg=#F4F1EA --colour accent=#FFD23F --background bg --text fg --accent accent`.
 - Include custom fonts via `--heading-font FILE --body-font FILE` (or `"fonts"` inside the kit). Venus warns explicitly when any custom font is missing and falls back to its own.""",
     ),
+    "grade": (
+        "Direct colour grading on an existing video file while preserving source format and audio",
+        """# Grading an existing video (`alvenus grade`)
+
+`alvenus grade` grades a finished clip or master directly without changing its codec, bit depth, pixel format, frame rate, resolution, colour metadata, timecode, or audio stream.
+
+- Controls: `--exposure EV` (`-4..4`), `--gamma` / `--midtones` (`0.2..4.0`), `--lift` / `--blacks` (`-0.5..0.5`), `--highlights` / `--gain` (`0.2..2.5`), `--saturation` (`0..3.0`).
+- Workflow:
+  1. `alvenus grade master.mov --exposure 0.25 --highlights 0.90 --lift -0.02 --out master-exposure.mov`
+     Measures luminance first, selects representative dark, mid and bright scenes (or pass `--at D,M,B`), builds `<out>.grade.jpg` before/after stills and `<out>.grade.json`, and stops without rendering.
+  2. Review `<out>.grade.jpg` with the creator and record their consent: `alvenus approve <out>.grade.json --by NAME`.
+  3. Re-run `alvenus grade --plan <out>.grade.json` to render in 16-bit RGB and verify original vs new specs.
+- Strict format guarantee: audio is copied untouched (`-c:a copy`); if Venus cannot match the exact source codec, profile, bit depth and pixel format (for example ProRes 422 HQ 10-bit `yuv422p10le`), it refuses explicitly instead of falling back to H.264/AAC.""",
+    ),
 }
 
 

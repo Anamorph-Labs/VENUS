@@ -719,6 +719,184 @@ def cmd_fx(a: argparse.Namespace) -> None:
     print(f"wrote {out} ({n} frames, {', '.join(effects)}) in {time.time() - t0:.0f}s")
 
 
+def cmd_grade(a: argparse.Namespace) -> None:
+    from . import grade as _grade
+    from . import plangate
+
+    need_ffmpeg()
+    as_json = bool(getattr(a, "json", False))
+
+    loaded: dict = {}
+    plan_path: Path | None = Path(a.plan) if getattr(a, "plan", None) else None
+    if plan_path is not None:
+        if not plan_path.exists():
+            raise SystemExit(f"grade plan not found: {plan_path}")
+        try:
+            loaded = json.loads(plan_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            raise SystemExit(f"{plan_path}: can't read grade plan ({e})")
+        if not isinstance(loaded, dict) or loaded.get("kind") != "grade":
+            raise SystemExit(f"{plan_path}: not a grade plan file")
+
+    src_arg = getattr(a, "input", None) or loaded.get("input")
+    if not src_arg:
+        raise SystemExit("grade needs an input video file or --plan FILE")
+    src_path = Path(src_arg).resolve()
+    info = _grade.probe_source(src_path)
+
+    if getattr(a, "out", None):
+        out_path = Path(a.out).resolve()
+    elif loaded.get("out"):
+        out_path = Path(loaded["out"]).resolve()
+    else:
+        out_path = src_path.with_name(f"{src_path.stem} - graded{src_path.suffix}")
+
+    if plan_path is None:
+        plan_path, stills_path = _grade.plan_paths(out_path)
+    else:
+        stills_path = Path(loaded.get("stills") or _grade.plan_paths(out_path)[1])
+        if getattr(a, "out", None):
+            stills_path = _grade.plan_paths(out_path)[1]
+
+    custom_ts: tuple[float, float, float] | None = None
+    if getattr(a, "at", None):
+        parts = [x.strip() for x in str(a.at).split(",") if x.strip()]
+        if len(parts) != 3:
+            raise SystemExit("--at needs three comma-separated timestamps in seconds: DARK,MID,BRIGHT")
+        try:
+            vals = tuple(float(x) for x in parts)
+        except ValueError:
+            raise SystemExit("--at timestamps must be numbers in seconds")
+        if any(v < 0 for v in vals):
+            raise SystemExit("--at timestamps cannot be negative")
+        custom_ts = vals  # type: ignore[assignment]
+
+    if getattr(a, "measure_only", False):
+        supported = True
+        support_msg = ""
+        try:
+            enc_info = _grade.resolve_encoder(info, out_path)
+            support_msg = f"{enc_info['encoder']} ({enc_info['profile']}, {enc_info['pix_fmt']})"
+        except SystemExit as e:
+            supported = False
+            support_msg = str(e.code)
+        measured = _grade.measure_brightness(src_path, info, custom_timestamps=custom_ts)
+        if as_json:
+            print(json.dumps({
+                "ok": True,
+                "input": str(src_path),
+                "source": _grade._clean_source_summary(info),
+                "format_supported": supported,
+                "format_detail": support_msg,
+                "measured": measured["overall"],
+                "timestamps": measured["timestamps"],
+            }, indent=2))
+            return
+        ov = measured["overall"]
+        ts = measured["timestamps"]
+        print(f"source: {src_path.name}  {info['codec_name']} ({info.get('profile') or '-'})  "
+              f"{info['pix_fmt']} ({info['bit_depth']}-bit)  {info['width']}x{info['height']}  "
+              f"{info['r_frame_rate']} fps  tc={info.get('timecode') or '-'}")
+        print(f"format preservation: {'OK via ' + support_msg if supported else support_msg}")
+        print(f"brightness ({ov['frames_sampled']} frames): mean {ov['mean']:.1f}%  median {ov['median']:.1f}%  "
+              f"p5 blacks {ov['p5']:.1f}%  p95 highlights {ov['p95']:.1f}%  p99 {ov['p99']:.1f}%  "
+              f"black(<2%) {ov['black_pct']:.1f}%  clip(>98%) {ov['clip_pct']:.1f}%")
+        print(f"sample scenes: dark @ {ts['dark']:.2f}s, mid @ {ts['mid']:.2f}s, bright @ {ts['bright']:.2f}s")
+        return
+
+    # Fail loudly upfront if exact source format cannot be preserved (never silently fall back)
+    enc_info = _grade.resolve_encoder(info, out_path)
+
+    raw_settings = {
+        "exposure": a.exposure if getattr(a, "exposure", None) is not None else loaded.get("exposure"),
+        "gamma": a.gamma if getattr(a, "gamma", None) is not None else loaded.get("gamma"),
+        "lift": a.lift if getattr(a, "lift", None) is not None else loaded.get("lift"),
+        "highlights": a.highlights if getattr(a, "highlights", None) is not None else loaded.get("highlights"),
+        "saturation": a.saturation if getattr(a, "saturation", None) is not None else loaded.get("saturation"),
+    }
+    settings = _grade.normalize_settings(raw_settings)
+
+    existing_ts = None
+    if custom_ts is None and plan_path.exists() and not loaded:
+        try:
+            old_plan = json.loads(plan_path.read_text(encoding="utf-8"))
+            if isinstance(old_plan, dict) and old_plan.get("input") == str(src_path) and isinstance(old_plan.get("timestamps"), dict):
+                existing_ts = old_plan["timestamps"]
+        except (OSError, ValueError):
+            existing_ts = None
+    elif custom_ts is None and isinstance(loaded.get("timestamps"), dict):
+        existing_ts = loaded["timestamps"]
+
+    measured = _grade.measure_brightness(
+        src_path,
+        info,
+        custom_timestamps=(
+            custom_ts
+            if custom_ts is not None
+            else (
+                (float(existing_ts["dark"]), float(existing_ts["mid"]), float(existing_ts["bright"]))
+                if existing_ts and all(k in existing_ts for k in ("dark", "mid", "bright"))
+                else None
+            )
+        ),
+    )
+    plan = _grade.build_plan(src_path, out_path, info, settings, measured, stills_path)
+    ov = measured["overall"]
+    ts = measured["timestamps"]
+    if not as_json:
+        print(f"source: {src_path.name}  {info['codec_name']} ({info.get('profile') or '-'})  "
+              f"{info['pix_fmt']} ({info['bit_depth']}-bit)  {info['width']}x{info['height']}  "
+              f"{info['r_frame_rate']} fps  tc={info.get('timecode') or '-'}")
+        print(f"encoder: {enc_info['encoder']} ({enc_info['profile']}, {enc_info['pix_fmt']}, audio=copy)")
+        print(f"measured brightness: mean {ov['mean']:.1f}%  median {ov['median']:.1f}%  "
+              f"p5 {ov['p5']:.1f}%  p95 {ov['p95']:.1f}%  black {ov['black_pct']:.1f}%  clip {ov['clip_pct']:.1f}%")
+        print(f"stills timestamps: dark={ts['dark']:.2f}s  mid={ts['mid']:.2f}s  bright={ts['bright']:.2f}s")
+
+    yes, why = plangate.approved(plan_path, plan)
+    if not yes:
+        stills_res = _grade.make_stills_sheet(src_path, info, settings, ts, stills_path)
+        plan_path.parent.mkdir(parents=True, exist_ok=True)
+        plan_path.write_text(json.dumps(plan, indent=2), encoding="utf-8")
+        if as_json:
+            print(json.dumps({
+                "ok": True,
+                "approved": False,
+                "rendered": False,
+                "reason": why,
+                "plan": str(plan_path),
+                "stills": str(stills_path),
+                "source": plan["source"],
+                "measured": ov,
+                "scenes": stills_res["scenes"],
+                "next": [f"alvenus approve {plan_path} --by NAME", f"alvenus grade --plan {plan_path}"],
+            }, indent=2))
+            return
+        for role in ("dark", "mid", "bright"):
+            sc = stills_res["scenes"][role]
+            b, af = sc["before"], sc["after"]
+            print(f"  {role:6} @ {sc['timestamp']:6.2f}s  "
+                  f"before: mean={b['mean']:.1f}% p5={b['p5']:.1f}% p95={b['p95']:.1f}% clip={b['clip_pct']:.1f}%  ->  "
+                  f"after: mean={af['mean']:.1f}% p5={af['p5']:.1f}% p95={af['p95']:.1f}% clip={af['clip_pct']:.1f}%")
+        plangate.stop(
+            "a graded video",
+            plan_path,
+            why,
+            [f"before/after stills ({stills_path})", f"grade plan ({plan_path})"],
+            f"alvenus grade --plan {plan_path}",
+        )
+        return
+
+    if not as_json:
+        print(f"plan {why}")
+        print(f"rendering to {out_path}")
+    res = _grade.render_grade(plan)
+    if as_json:
+        print(json.dumps({"ok": True, "approved": True, "rendered": True, **res}, indent=2))
+        return
+    print(f"wrote {out_path}")
+    print(_grade.format_comparison(res["source"], res["output"]))
+
+
 def cmd_stills(a: argparse.Namespace) -> None:
     from . import nodes as nd
     from . import story
@@ -1940,6 +2118,22 @@ def main(argv: list[str] | None = None) -> None:
     fxp.add_argument("--seed", type=int, default=0)
     fxp.add_argument("--list", action="store_true", help="list the effects and what they do")
     fxp.set_defaults(func=cmd_fx)
+
+    gp = sub.add_parser(
+        "grade",
+        help="colour-grade an existing video file directly while keeping exact source codec, pixel format, colour metadata, timecode and untouched audio",
+    )
+    gp.add_argument("input", nargs="?", help="the existing video file to grade")
+    gp.add_argument("--plan", metavar="FILE", help="existing <out>.grade.json plan to review or render after approval")
+    gp.add_argument("--out", "-o", help="output path (defaults to '<name> - graded.<ext>' beside source; must keep source container)")
+    gp.add_argument("--exposure", type=float, default=None, help="exposure shift in EV stops (-4.0..4.0, default 0)")
+    gp.add_argument("--gamma", "--midtones", dest="gamma", type=float, default=None, help="midtones / gamma (>1 lifts midtones, 0.2..4.0, default 1.0)")
+    gp.add_argument("--lift", "--blacks", dest="lift", type=float, default=None, help="lift / blacks (-0.5..0.5, negative keeps deep blacks, default 0)")
+    gp.add_argument("--highlights", "--gain", dest="highlights", type=float, default=None, help="highlights / gain (<1 rolls highlights to avoid clipping, 0.2..2.5, default 1.0)")
+    gp.add_argument("--saturation", type=float, default=None, help="colour saturation multiplier (0..3.0, default 1.0)")
+    gp.add_argument("--at", metavar="DARK,MID,BRIGHT", help="custom sample timestamps in seconds for the three before/after stills")
+    gp.add_argument("--measure-only", action="store_true", help="measure brightness and check source format support without writing stills or plans")
+    gp.set_defaults(func=cmd_grade)
 
     st = sub.add_parser("stills", help="a finished still of every scene and one sheet of them, before the yes: no video is made")
     st.add_argument("storyboard", help="the storyboard or node file (it does not need to be approved yet)")

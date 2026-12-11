@@ -7,9 +7,9 @@ import json
 from pathlib import Path
 from typing import Any
 
-from . import archive, brief, charts, codecard, cut, easing, paper, presets, story, style
+from . import archive, brief, charts, codecard, cut, easing, grade, paper, presets, story, style
 
-SCHEMA_KINDS: tuple[str, ...] = ("storyboard", "brief", "brand", "plan", "montage", "recipe")
+SCHEMA_KINDS: tuple[str, ...] = ("storyboard", "brief", "brand", "plan", "montage", "recipe", "grade")
 
 ASPECTS = ("16:9", "9:16", "4:5", "1:1")
 RESOLUTIONS = ("1080", "4k")
@@ -70,6 +70,11 @@ MONTAGE_KEYS: tuple[str, ...] = (
 )
 
 RECIPE_KEYS: tuple[str, ...] = ("refs", "parts", "look", "shape", "resolution", "length", "on_beat")
+
+GRADE_KEYS: tuple[str, ...] = (
+    "kind", "input", "out", "exposure", "gamma", "lift", "highlights", "saturation",
+    "timestamps", "source", "measured", "stills",
+)
 
 _CARD_KEYS = {"label", "value", "delta", "note", "span", "highlight", "sparkline", "color"}
 _SERIES_KEYS = {"name", "values", "color"}
@@ -146,6 +151,12 @@ SCHEMAS: dict[str, dict[str, Any]] = {
         "keys": list(RECIPE_KEYS),
         "enums": {"shape": list(ASPECTS), "resolution": list(RESOLUTIONS)},
     },
+    "grade": {
+        "description": "Direct video colour-grade plan (<out>.grade.json) for `alvenus grade --plan`.",
+        "required": ["input", "out"],
+        "keys": list(GRADE_KEYS),
+        "enums": {},
+    },
 }
 
 
@@ -177,6 +188,8 @@ def detect_kind(data: Any, path: Path | None = None) -> str:
         return "storyboard"
     if "scenes" in data:
         return "storyboard"
+    if data.get("kind") == "grade" or ("input" in data and "out" in data and any(k in data for k in ("exposure", "gamma", "lift", "highlights", "saturation"))):
+        return "grade"
     if "refs" in data and "parts" in data:
         return "recipe"
     if "shots" in data and "music" in data:
@@ -222,6 +235,8 @@ def validate(data: Any, kind: str | None = None, path: Path | None = None) -> di
         _validate_montage(data, errors)
     elif resolved == "recipe":
         _validate_recipe(data, errors)
+    elif resolved == "grade":
+        _validate_grade(data, errors)
     return {"ok": len(errors) == 0, "kind": resolved, "errors": errors}
 
 
@@ -351,6 +366,24 @@ def _validate_recipe(d: dict, errors: list[dict]) -> None:
         for idx, pt in enumerate(parts):
             if isinstance(pt, dict):
                 _check_unknown(pt, _PART_KEYS, f"parts[{idx}]", errors)
+
+
+def _validate_grade(d: dict, errors: list[dict]) -> None:
+    _check_unknown(d, set(GRADE_KEYS), "", errors)
+    for req in ("input", "out"):
+        if not d.get(req):
+            errors.append(_err(req, "required", f"grade plan requires non-empty {req!r}"))
+    for key, (lo, hi) in grade.BOUNDS.items():
+        val = d.get(key)
+        if val is None:
+            continue
+        try:
+            fval = float(val)
+        except (TypeError, ValueError):
+            errors.append(_err(key, "invalid_type", f"{key} must be a number"))
+            continue
+        if not (lo <= fval <= hi):
+            errors.append(_err(key, "out_of_range", f"{key} must be between {lo:g} and {hi:g}"))
 
 
 def validate_file(path: Path, kind: str | None = None) -> dict:
